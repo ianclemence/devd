@@ -554,6 +554,72 @@ impl PromptKind {
     }
 }
 
+/// One entry in the command palette.
+///
+/// The palette is the terminal's answer to the application window's search
+/// field: every view and the two housekeeping commands are reachable by typing
+/// part of their name, without memorising a digit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PaletteItem {
+    /// What the row says.
+    pub label: &'static str,
+    /// The key or category shown on the right.
+    pub hint: &'static str,
+    /// What choosing it does.
+    pub action: PaletteAction,
+}
+
+/// What a palette entry does when it is chosen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PaletteAction {
+    /// Switch to a view.
+    View(View),
+    /// Reload the current view.
+    Refresh,
+    /// Leave the dashboard.
+    Quit,
+}
+
+/// Every command the palette offers, in the order it lists them.
+pub fn palette_items() -> Vec<PaletteItem> {
+    let mut items: Vec<PaletteItem> = View::ALL
+        .iter()
+        .map(|view| PaletteItem {
+            label: view.title(),
+            hint: "view",
+            action: PaletteAction::View(*view),
+        })
+        .collect();
+    items.push(PaletteItem {
+        label: "Reload this view",
+        hint: "r",
+        action: PaletteAction::Refresh,
+    });
+    items.push(PaletteItem {
+        label: "Quit devd",
+        hint: "q",
+        action: PaletteAction::Quit,
+    });
+    items
+}
+
+/// The commands matching `query`, case-insensitively.
+///
+/// An empty query lists everything, so opening the palette already shows the
+/// whole map. Matching on the hint as well means `view` and `r` both find what
+/// a reader expects.
+pub fn palette_matches(query: &str) -> Vec<PaletteItem> {
+    let needle = query.trim().to_lowercase();
+    palette_items()
+        .into_iter()
+        .filter(|item| {
+            needle.is_empty()
+                || item.label.to_lowercase().contains(&needle)
+                || item.hint.to_lowercase().contains(&needle)
+        })
+        .collect()
+}
+
 /// An operation awaiting a human decision.
 #[derive(Debug, Clone)]
 pub struct Pending {
@@ -598,6 +664,13 @@ pub enum Overlay {    /// No overlay.
         lines: Vec<String>,
         /// The answer so far.
         input: String,
+    },
+    /// The command palette: a filter and the row it has selected.
+    Palette {
+        /// The filter typed so far.
+        input: String,
+        /// The selected row within [`palette_matches`].
+        cursor: usize,
     },
 }
 

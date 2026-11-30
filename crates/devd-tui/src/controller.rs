@@ -25,7 +25,7 @@ use devd_core::doctor::{self, Check, Level};
 use devd_core::{Registry, Result};
 
 use crate::state::{
-    StackRow, ToolRow,
+    palette_matches, PaletteAction, StackRow, ToolRow,
     AuditRow, BranchRow, CapRow, CheckRow, CommitRow, Key, Overlay, Pending, PromptKind, RepoRow,
     State, StatusData, View,
 };
@@ -317,6 +317,50 @@ impl Controller {
                 }
                 return true;
             }
+            Overlay::Palette { input, cursor } => {
+                match key {
+                    Key::Esc => self.state.overlay = Overlay::None,
+                    Key::Enter => {
+                        let chosen = palette_matches(&input).get(cursor).copied();
+                        if let Some(item) = chosen {
+                            self.state.overlay = Overlay::None;
+                            match item.action {
+                                PaletteAction::View(view) => self.switch_view(view),
+                                PaletteAction::Refresh => {
+                                    self.refresh();
+                                    self.state.say("refreshed");
+                                }
+                                PaletteAction::Quit => return false,
+                            }
+                        }
+                    }
+                    Key::Up => {
+                        self.state.overlay = Overlay::Palette {
+                            input,
+                            cursor: cursor.saturating_sub(1),
+                        };
+                    }
+                    Key::Down => {
+                        let last = palette_matches(&input).len().saturating_sub(1);
+                        self.state.overlay = Overlay::Palette {
+                            input,
+                            cursor: (cursor + 1).min(last),
+                        };
+                    }
+                    Key::Backspace => {
+                        let mut input = input;
+                        input.pop();
+                        self.state.overlay = Overlay::Palette { input, cursor: 0 };
+                    }
+                    Key::Char(c) => {
+                        let mut input = input;
+                        input.push(c);
+                        self.state.overlay = Overlay::Palette { input, cursor: 0 };
+                    }
+                    _ => {}
+                }
+                return true;
+            }
             Overlay::None => {}
         }
 
@@ -324,6 +368,7 @@ impl Controller {
         match key {
             Key::Char('q') => return false,
             Key::Char('?') => self.switch_view(View::Help),
+            Key::Char(':') | Key::Ctrl('p') => self.open_palette(),
             Key::Char('r') => {
                 self.refresh();
                 self.state.say("refreshed");
@@ -385,6 +430,14 @@ impl Controller {
         self.state.cursor = 0;
         self.state.scroll = 0;
         self.refresh_view(view);
+    }
+
+    /// Open the command palette over the current view.
+    pub fn open_palette(&mut self) {
+        self.state.overlay = Overlay::Palette {
+            input: String::new(),
+            cursor: 0,
+        };
     }
 
     fn step_view(&mut self, delta: isize) {
@@ -1860,6 +1913,32 @@ mod tests {
         assert_eq!(calls.ran("git.commit"), 0);
         // A key pressed at the prompt did not leak through to the view.
         assert!(!calls.seen().iter().any(|c| c == "git.stage"));
+    }
+
+    #[test]
+    fn the_palette_finds_a_view_and_opens_it() {
+        let (mut controller, _) = controller();
+        controller.handle_key(Key::Ctrl('p'));
+        assert!(
+            matches!(controller.state.overlay, Overlay::Palette { .. }),
+            "the palette did not open"
+        );
+        for ch in "hist".chars() {
+            controller.handle_key(key(ch));
+        }
+        controller.handle_key(Key::Enter);
+        assert_eq!(controller.state.view, View::History);
+        assert!(!controller.state.has_overlay());
+    }
+
+    #[test]
+    fn the_palette_can_quit_without_leaving_a_modal_behind() {
+        let (mut controller, _) = controller();
+        controller.handle_key(key(':'));
+        for ch in "quit".chars() {
+            controller.handle_key(key(ch));
+        }
+        assert!(!controller.handle_key(Key::Enter), "the palette did not quit");
     }
 
     #[test]

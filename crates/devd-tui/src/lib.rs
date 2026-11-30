@@ -32,8 +32,9 @@ pub mod view;
 
 pub use controller::{Backend, Controller, ExtraChecks, RegistryBackend};
 pub use state::{
-    AuditRow, BranchRow, Bucket, CapRow, ChangeItem, CheckRow, CommitRow, Key, Overlay, Pending,
-    PromptKind, RepoRow, StatusData, View,
+    palette_items, palette_matches, AuditRow, BranchRow, Bucket, CapRow, ChangeItem, CheckRow,
+    CommitRow, Key, Overlay, PaletteAction, PaletteItem, Pending, PromptKind, RepoRow, StatusData,
+    View,
 };
 
 use std::io;
