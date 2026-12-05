@@ -10,6 +10,19 @@ may change capability identifiers where the design was wrong.
 
 ---
 
+## [0.45.14] - 2026-12-06 - The documentation checks its own links
+
+### Tests
+
+- **A test walks the documentation the way a reader does.**
+  `crates/devd-cli/tests/docs_links.rs` checks every relative link in `README.md` and `docs/` against
+  the filesystem, and every `#anchor` against the GitHub heading slug in its target page. Fenced code
+  is skipped, so an example link is not mistaken for a real one. A renamed page or a reworded heading
+  now fails CI instead of leaving a dead cross-reference. The current tree passes: 31 pages (the README
+  and `docs/`), no missing file and no missing anchor.
+
+---
+
 ## [0.45.13] - 2026-12-06 - Read a PDF's words
 
 ### Added
