@@ -1293,7 +1293,6 @@ fn image_view(dir: &str, rel: &str, cx: &mut Context<Shell>) -> Div {
         format!("{bytes} B")
     };
     div()
-        .id("file.image")
         .flex_1()
         .min_h_0()
         .p(px(16.0))
