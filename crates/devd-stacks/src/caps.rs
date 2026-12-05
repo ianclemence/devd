@@ -275,6 +275,23 @@ struct DeviceKey {
 }
 
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
+struct DeviceSwipe {
+    /// Serial from `toolchain.devices`.
+    serial: String,
+    /// Start X in the device's own pixels.
+    x1: u32,
+    /// Start Y.
+    y1: u32,
+    /// End X.
+    x2: u32,
+    /// End Y.
+    y2: u32,
+    /// How long the gesture takes, in milliseconds. Defaults to 120 and is clamped to 30..2000.
+    #[serde(default)]
+    duration_ms: Option<u32>,
+}
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
 struct ToolArgs {
     /// Tool id from toolchain.list.
     tool: String,
@@ -1805,6 +1822,60 @@ pub fn register(reg: &mut Registry) -> Result<()> {
             Ok(Outcome::with_data(
                 format!("pressed {}", a.key),
                 json!({"serial": a.serial, "key": a.key, "code": code}),
+            ))
+        },
+    )?;
+
+    reg.define::<DeviceSwipe>("device.swipe", "Swipe on an Android device")
+    .description("Sends one swipe between two points in the device's own pixels, through adb. The pane uses it for a scroll wheel; a person's input to their own device, so only a person can call it. The duration is bounded so a stuck gesture cannot pin the device.")
+    .tier(Tier::Exec)
+    .effect(Effect::Process)
+    .human_only()
+    .dry_run()
+    .idempotent()
+    .handlers(
+        |_, a| read_plan("device.swipe", format!("swipe {} from {},{} to {},{}", a.serial, a.x1, a.y1, a.x2, a.y2)),
+        |ctx, a| {
+            let r = stacks(ctx);
+            let adb = r.tool("adb").map(|t| t.probe(&toolchain::managed_dirs(ctx)));
+            if !adb.as_ref().map(|a| a.installed).unwrap_or(false) {
+                return Err(DevdError::conflict("adb is not installed; install it with toolchain.install { tool: \"adb\" }"));
+            }
+            let duration = a.duration_ms.unwrap_or(120).clamp(30, 2_000);
+            let res = exec::run_streaming(
+                &exec::RunSpec {
+                    argv: vec![
+                        "adb".into(),
+                        "-s".into(),
+                        a.serial.clone(),
+                        "shell".into(),
+                        "input".into(),
+                        "swipe".into(),
+                        a.x1.to_string(),
+                        a.y1.to_string(),
+                        a.x2.to_string(),
+                        a.y2.to_string(),
+                        duration.to_string(),
+                    ],
+                    cwd: std::env::temp_dir(),
+                    env: vec![],
+                    extra_path: toolchain::managed_dirs(ctx),
+                    timeout: Some(std::time::Duration::from_secs(20)),
+                },
+                &AtomicBool::new(false),
+                None,
+                &mut |_| {},
+            )?;
+            if !res.ok {
+                return Err(DevdError::invalid(format!(
+                    "adb could not swipe on {}: {}",
+                    a.serial,
+                    res.tail.last().cloned().unwrap_or_else(|| "no output".into())
+                )));
+            }
+            Ok(Outcome::with_data(
+                format!("swiped {},{} → {},{}", a.x1, a.y1, a.x2, a.y2),
+                json!({"serial": a.serial, "x1": a.x1, "y1": a.y1, "x2": a.x2, "y2": a.y2, "duration_ms": duration}),
             ))
         },
     )?;
