@@ -2081,6 +2081,38 @@ mod tests {
     }
 
     #[test]
+    fn clipping_is_character_safe_and_never_passes_a_control_character() {
+        let alphabet = ['a', 'é', '日', '—', '😀', '\u{1b}', '\u{7f}', '\n', '\t', ' '];
+        let mut seed = 0x51ce_2026u64;
+        for _ in 0..2_000 {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            let len = 1 + (seed as usize % 40);
+            let mut text = String::new();
+            for _ in 0..len {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                text.push(alphabet[seed as usize % alphabet.len()]);
+            }
+            let width = (seed as usize % 20) + 1;
+            let short = truncate(&text, width);
+            let head = head(&text, width);
+            assert!(short.chars().count() <= width, "{short:?} wider than {width}");
+            assert!(head.chars().count() <= width, "{head:?} wider than {width}");
+            assert!(
+                short.chars().all(|c| !c.is_control()),
+                "an escape reached the terminal: {short:?}"
+            );
+            assert!(
+                head.chars().all(|c| !c.is_control()),
+                "an escape reached the terminal: {head:?}"
+            );
+        }
+    }
+
+    #[test]
     fn truncate_marks_that_it_shortened() {
         assert_eq!(truncate("abc", 5), "abc");
         assert_eq!(truncate("abcdef", 4), "abc…");

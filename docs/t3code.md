@@ -12,7 +12,7 @@ devd's permission tiers, approvals and audit trail.
 |---|---|---|---|
 | Conversation | streamed turns, tool blocks, queued edits, handoff compaction | the same loop, live turns, queued messages, chapters | retained |
 | File explorer | tree, breadcrumbs, search, drag to mention | tree, open folders, file search, mention from the composer | retained |
-| File preview | source, Markdown, images, PDF, Office, EPUB, audio, video, fonts, CSV | source and Markdown; other files fell through to the text reader | **images are drawn** for PNG, JPEG, GIF, WebP, BMP, TIFF and SVG, with the size on disk |
+| File preview | source, Markdown, images, PDF, Office, EPUB, audio, video, fonts, CSV | source and Markdown; other files fell through to the text reader | **images are drawn** (PNG, JPEG, GIF, WebP, BMP, TIFF, SVG) and **binary files are named as binary** with their size and the system-viewer action |
 | Diffs | per-file unified view, file tree, review annotations | per-file unified diff, staged/unstaged, read marks | retained |
 | Preview | web preview, local server discovery, device stream | Browser pane over a real browser, device-testing pack | retained |
 | Terminal | tabs, links, split | tabs, split, a real PTY | retained |
@@ -22,11 +22,16 @@ devd's permission tiers, approvals and audit trail.
 
 ## What changed
 
-**Image preview in the project's Files tab** (`crates/devd-app/src/screens/project.rs`).
-A picture is detected by its extension and then checked by its first bytes, so a
-text file named `notes.png` is still shown as text. The image is drawn by GPUI's
-own loader with `object_fit: contain`; the text reader is not asked for binary
-content, and the Edit action is not offered for a picture.
+**Image and binary preview in the project's Files tab**
+(`crates/devd-app/src/screens/project.rs`). A picture is detected by its extension
+and then checked by its first bytes, so a text file named `notes.png` is still
+shown as text. The image is drawn by GPUI's own loader with `object_fit: contain`;
+the text reader is not asked for binary content, and the Edit action is not offered
+for a picture. A zip, executable, PDF, office document, media file, database or
+font is named as binary with its size and the system-viewer action; a NUL byte or
+invalid UTF-8 in the first block catches the formats the extension list does not
+know. The file header is also a breadcrumb trail: every ancestor folder is a
+button back to that folder in the tree.
 
 The comparison also confirmed what not to add: devd already has the file tree,
 the Markdown preview, the diff review, the Browser pane, the terminal, the

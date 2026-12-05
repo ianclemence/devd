@@ -15,6 +15,10 @@ specific past bug; "not machine-checked" is stated rather than implied.
 | A text layout's positions are read only after that layout has been prepainted. | The mark canvas computes `position_for_index` in its **paint** closure; the text element is prepainted before any paint. | Reproduced and fixed in 0.45.5 (`crates/devd-app/src/ui/markdown.rs`); the route `/assistant/<id>` for the failing conversation is the regression case. |
 | A Markdown table's head, alignment and every row have the same number of cells. | `markdown::parse` only emits a table when `head.len() == align.len()` and resizes rows. | Property: `markdown_parsing_is_total_and_keeps_its_shape`. |
 | Parsing any generated Markdown never panics. | All slicing is by character count or by a checked prefix. | Same property test, 6,000 generated documents. |
+| A file the text reader cannot represent is never sent through it. | A known binary extension, a NUL byte or invalid UTF-8 selects the binary view; a picture is checked by its header bytes. | Unit: `binary_files_are_not_offered_to_the_text_reader`, `a_picture_is_checked_by_its_bytes_not_only_its_name`. |
+| Every crumb is an ancestor of the open file, and the last is the file. | `crumb_paths` folds both separators into one list; `breadcrumbs` only makes the ancestors buttons. | Unit: `every_crumb_is_an_ancestor_of_the_file`. |
+| Reading a diff, or computing one between two texts, never panics and never emits an empty hunk. | `diff::parse` and `diff::between` only emit hunks with lines; both accept arbitrary text. | Property: `diffs_are_total_over_generated_text`, 2,000 generated pairs. |
+| Clipping shortens by characters and never emits a control character. | `truncate` and `head` sanitise first and take `chars()`. | Property: `clipping_is_character_safe_and_never_passes_a_control_character` in `crates/devd-tui/src/view.rs`, 2,000 generated strings. |
 
 ## Routing and state
 

@@ -10,6 +10,7 @@
 //! The generator is a small deterministic xorshift rather than a dependency: the same
 //! seed fails the same way on every machine, and the suite needs no extra crate.
 
+use devd_app_core::diff;
 use devd_app_core::links::{find, path_ref};
 use devd_app_core::markdown::{Block, Inline, parse};
 use devd_app_core::nav::Route;
@@ -252,6 +253,27 @@ fn check_inlines(inlines: &[Inline]) {
             Inline::Link { text, .. } => check_inlines(text),
             Inline::Break => {}
         }
+    }
+}
+
+#[test]
+fn diffs_are_total_over_generated_text() {
+    let mut rng = Rng::new(0x0d1f_2026);
+    for _ in 0..2_000 {
+        let old_pieces = 1 + rng.below(10);
+        let old = random_text(&mut rng, old_pieces);
+        let new_pieces = 1 + rng.below(10);
+        let new = random_text(&mut rng, new_pieces);
+        let between = diff::between("src/a.rs", &old, &new, 3);
+        assert_eq!(between.old_path, "src/a.rs");
+        assert_eq!(between.new_path, "src/a.rs");
+        for hunk in &between.hunks {
+            assert!(!hunk.lines.is_empty(), "a hunk with no lines");
+        }
+        // The parser reads arbitrary text: it must never take the process down,
+        // even when the text is not a diff at all.
+        let _ = diff::parse(&old);
+        let _ = diff::parse(&new);
     }
 }
 
