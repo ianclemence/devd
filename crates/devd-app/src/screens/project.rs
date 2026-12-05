@@ -1383,6 +1383,9 @@ fn file_view(dir: &str, rel: &str, view: &ProjectView, cx: &mut Context<Shell>) 
     let lines = view.file_lines;
     let markdown = is_markdown(rel);
     let abs = join(dir, rel);
+    // Read the header once: the same answer decides whether the file is drawn as
+    // a picture, whether Edit is offered, and whether the text reader is asked.
+    let picture = is_image(rel) && image_bytes(&abs, rel);
     let toggle = markdown.then(|| {
         Button::new(
             "file.source",
@@ -1397,7 +1400,7 @@ fn file_view(dir: &str, rel: &str, view: &ProjectView, cx: &mut Context<Shell>) 
     // A picture is not edited as text: the editor would show its bytes and a save
     // would corrupt it. The file actions still offer Rename, Delete and the system
     // viewer; a person who wants to edit an image uses an image editor.
-    let edit = (!is_image(rel)).then(|| {
+    let edit = (!picture).then(|| {
         let key = rel.to_string();
         Button::new("file.edit", "Edit")
             .icon("file")
@@ -1437,7 +1440,7 @@ fn file_view(dir: &str, rel: &str, view: &ProjectView, cx: &mut Context<Shell>) 
     // A picture is drawn from its bytes, not read as text. The text reader is not
     // asked at all: it would either refuse a valid photograph or spend a page of
     // the transcript on binary noise.
-    if is_image(rel) && image_bytes(&abs, rel) {
+    if picture {
         return div().child(head).child(image_view(dir, rel, cx));
     }
     let snap = read_call(
