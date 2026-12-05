@@ -10,6 +10,28 @@ may change capability identifiers where the design was wrong.
 
 ---
 
+## [0.45.13] - 2026-12-06 - Read a PDF's words
+
+### Added
+
+- **The Files preview opens a PDF's text.** The page content streams are read after `FlateDecode`, and
+  the strings drawn by `Tj`, `TJ`, `'` and `"` are joined in order; a large negative `TJ` adjustment is
+  a word space. The header shows the page count. Hex strings, UTF-16BE text and PDF's backslash escapes
+  are understood.
+- **A PDF preview contributes text only.** No JavaScript, embedded file, form action or external
+  reference runs. A document that draws its text as glyph indices from an embedded subset font has no
+  readable strings and previews as empty, with the existing "No text found" explanation; the system
+  viewer still has the file.
+
+### Tests
+
+- An uncompressed PDF reads `Tj`, a `TJ` array with a word gap, escaped parentheses and a hex string;
+  `/Type /Pages` is not counted as a page.
+- A `FlateDecode` stream is decompressed, and a file named `.pdf` without the PDF header is not read as
+  one.
+
+---
+
 ## [0.45.12] - 2026-12-06 - Identities that cannot collide
 
 ### Changed
