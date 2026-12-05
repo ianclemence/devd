@@ -54,6 +54,11 @@ pub struct ProjectUi {
     /// beat; the cache is keyed by the file and its size and modification time,
     /// so a changed file is read again.
     preview: Rc<RefCell<Option<CachedPreview>>>,
+    /// The last Markdown parse, kept across repaints for the same source text.
+    /// A README preview is drawn from a thousands-of-lines parse; doing it again
+    /// for a scroll that changed nothing is the same repeated work in another
+    /// form.
+    md: Rc<RefCell<Option<CachedMarkdown>>>,
     /// The change shown in the diff: a path, and whether it is the staged side.
     change: Option<(String, bool)>,
     /// Changes a person has read in this review, by path. A change that has been read is dimmed and
@@ -359,6 +364,7 @@ fn view_of(shell: &Shell) -> ProjectView {
         file: u.file.clone(),
         file_lines: u.file_lines,
         preview: u.preview.clone(),
+        md: u.md.clone(),
         change: u.change.clone(),
         read: u.read.clone(),
         commit: u.commit.clone(),
@@ -383,6 +389,7 @@ struct ProjectView {
     file: Option<String>,
     file_lines: usize,
     preview: Rc<RefCell<Option<CachedPreview>>>,
+    md: Rc<RefCell<Option<CachedMarkdown>>>,
     change: Option<(String, bool)>,
     /// Changes a person has read in this review.
     read: HashSet<String>,
@@ -444,6 +451,38 @@ fn document_preview(
     preview_for(cache, &format!("{abs}\u{0}{rel}"), stamp, || {
         documents::preview(abs, rel)
     })
+}
+
+/// One Markdown parse, and the source it was made from.
+struct CachedMarkdown {
+    source: String,
+    blocks: Rc<Vec<devd_app_core::markdown::Block>>,
+}
+
+/// A parse from the cache, or a fresh one stored for the next repaint.
+fn parsed_for(
+    cache: &RefCell<Option<CachedMarkdown>>,
+    source: &str,
+    parse: impl FnOnce(&str) -> Vec<devd_app_core::markdown::Block>,
+) -> Rc<Vec<devd_app_core::markdown::Block>> {
+    if let Some(cached) = cache.borrow().as_ref()
+        && cached.source == source
+    {
+        return cached.blocks.clone();
+    }
+    let blocks = Rc::new(parse(source));
+    *cache.borrow_mut() = Some(CachedMarkdown {
+        source: source.to_string(),
+        blocks: blocks.clone(),
+    });
+    blocks
+}
+
+fn markdown_for(
+    cache: &RefCell<Option<CachedMarkdown>>,
+    source: &str,
+) -> Rc<Vec<devd_app_core::markdown::Block>> {
+    parsed_for(cache, source, devd_app_core::markdown::parse)
 }
 
 /// The first row: the six places of a project.
@@ -1482,9 +1521,13 @@ fn binary_view(dir: &str, rel: &str, cx: &mut Context<Shell>) -> Div {
 /// A document's text, drawn with the same Markdown component as a reply. The
 /// archive's formatting is not reproduced; the words are, and a line saying
 /// what kind of document it is and whether the preview was shortened.
-fn document_view(document: Rc<documents::Preview>, cx: &mut Context<Shell>) -> Div {
+fn document_view(
+    document: Rc<documents::Preview>,
+    md: &RefCell<Option<CachedMarkdown>>,
+    cx: &mut Context<Shell>,
+) -> Div {
     let t = theme(cx).clone();
-    let blocks = devd_app_core::markdown::parse(&document.text);
+    let blocks = markdown_for(md, &document.text);
     let label = match &document.detail {
         Some(detail) => format!("{} · {detail}", document.kind.to_uppercase()),
         None => document.kind.to_uppercase(),
@@ -1498,7 +1541,7 @@ fn document_view(document: Rc<documents::Preview>, cx: &mut Context<Shell>) -> D
         )
         .into_any_element()
     } else {
-        ui::markdown::document("file.document", &blocks, cx).into_any_element()
+        ui::markdown::document("file.document", &blocks[..], cx).into_any_element()
     };
     div()
         .flex_1()
@@ -1709,7 +1752,9 @@ fn file_view(dir: &str, rel: &str, view: &ProjectView, cx: &mut Context<Shell>) 
         return div().child(head).child(image_view(dir, rel, cx));
     }
     if let Some(document) = document {
-        return div().child(head).child(document_view(document, cx));
+        return div()
+            .child(head)
+            .child(document_view(document, &view.md, cx));
     }
     if binary {
         return div().child(head).child(binary_view(dir, rel, cx));
@@ -1749,8 +1794,8 @@ fn file_view(dir: &str, rel: &str, view: &ProjectView, cx: &mut Context<Shell>) 
             .map(|l| l.split_once('\t').map(|(_, t)| t).unwrap_or(l))
             .collect::<Vec<_>>()
             .join("\n");
-        let blocks = devd_app_core::markdown::parse(&source);
-        let drawn = ui::markdown::document("file.md", &blocks, cx);
+        let blocks = markdown_for(&view.md, &source);
+        let drawn = ui::markdown::document("file.md", &blocks[..], cx);
         let note = (data["truncated"] == json!(true)).then(|| div().pt(px(12.0)).text_size(px(size::TEXT_SM)).text_color(t.muted).child("This preview shows the first 4,000 lines. Switch to Source to read the rest."));
         return div().child(head).child(
             div()
@@ -3543,5 +3588,65 @@ mod tests {
         let ratio = fresh.as_secs_f64() / cached.as_secs_f64().max(f64::EPSILON);
         eprintln!("50 cached previews: {cached:?}; 50 fresh previews: {fresh:?}; {ratio:.1}x cheaper");
         assert!(ratio >= 10.0, "the cache must save at least an order of magnitude: {ratio:.1}x");
+    }
+
+    #[test]
+    fn a_markdown_preview_is_parsed_once_per_source() {
+        use std::cell::Cell;
+        let cache = RefCell::new(None);
+        let parses = Cell::new(0);
+        let first = parsed_for(&cache, "# One", |source| {
+            parses.set(parses.get() + 1);
+            vec![devd_app_core::markdown::Block::Paragraph(vec![
+                devd_app_core::markdown::Inline::Text(source.to_string()),
+            ])]
+        });
+        let same = parsed_for(&cache, "# One", |source| {
+            parses.set(parses.get() + 1);
+            vec![devd_app_core::markdown::Block::Paragraph(vec![
+                devd_app_core::markdown::Inline::Text(source.to_string()),
+            ])]
+        });
+        assert_eq!(parses.get(), 1, "the same source was parsed twice");
+        assert!(Rc::ptr_eq(&first, &same));
+
+        let changed = parsed_for(&cache, "# Two", |source| {
+            parses.set(parses.get() + 1);
+            vec![devd_app_core::markdown::Block::Paragraph(vec![
+                devd_app_core::markdown::Inline::Text(source.to_string()),
+            ])]
+        });
+        assert_eq!(parses.get(), 2, "a changed source was not parsed again");
+        assert!(!Rc::ptr_eq(&first, &changed));
+    }
+
+    /// A timing probe rather than a correctness test. Run it with
+    /// `--ignored --nocapture` to see the numbers.
+    #[test]
+    #[ignore = "timing: run with --ignored --nocapture"]
+    fn a_cached_markdown_parse_beats_reparsing_a_large_readme() {
+        let mut source = String::new();
+        for i in 0..4_000 {
+            source.push_str(&format!(
+                "## Section {i}\n\nSome **bold** text with a [link](https://example.com/{i}) and `code`.\n\n"
+            ));
+        }
+        let cache = RefCell::new(None);
+        let _ = markdown_for(&cache, &source); // warm
+        let began = std::time::Instant::now();
+        for _ in 0..20 {
+            let _ = markdown_for(&cache, &source);
+        }
+        let cached = began.elapsed();
+        let began = std::time::Instant::now();
+        for _ in 0..20 {
+            let _ = devd_app_core::markdown::parse(&source);
+        }
+        let fresh = began.elapsed();
+        let ratio = fresh.as_secs_f64() / cached.as_secs_f64().max(f64::EPSILON);
+        eprintln!(
+            "20 cached parses: {cached:?}; 20 fresh parses: {fresh:?}; {ratio:.1}x cheaper"
+        );
+        assert!(ratio >= 10.0, "the cache must save an order of magnitude: {ratio:.1}x");
     }
 }
