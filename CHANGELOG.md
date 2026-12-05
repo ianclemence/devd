@@ -10,6 +10,28 @@ may change capability identifiers where the design was wrong.
 
 ---
 
+## [0.45.12] - 2026-12-06 - Identities that cannot collide
+
+### Changed
+
+- **One function decides what "the same arguments" means.** `util::args_identity` hashes the
+  canonical JSON form (sorted keys, no insignificant whitespace). The approval's `args_hash`, the
+  idempotency-key record and the `tool_calls` row now call it instead of repeating the hash, so an
+  approval cannot match a different call and a retry cannot refuse its own key.
+
+### Tests
+
+- Property: every generated argument object has one lowercase-hex identity, key order does not change
+  it, and two different objects do not share one. This fails if `serde_json`'s `preserve_order`
+  feature is ever enabled.
+- Property: every valid generated hostname keeps its own `certs/<host>.crt` and `certs/<host>.key`,
+  and no two hosts share a path. This is the `blog.test.crt` / `blog.test.key` class that
+  `Path::with_extension` collapsed.
+- Property: every generated pane rectangle and picture size maps the pane's centre to the device's
+  centre and never reports a tap outside the picture.
+
+---
+
 ## [0.45.11] - 2026-12-05 - Scroll the device
 
 ### Added

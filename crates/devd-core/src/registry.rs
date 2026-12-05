@@ -251,7 +251,7 @@ impl Registry {
         // effect. Only successful calls are reused: a failure may be retried.
         // The key is scoped to the capability and the arguments, so two callers
         // that happen to pick the same key cannot replay each other's work.
-        let args_hash = crate::util::sha256_hex(req.args.to_string().as_bytes());
+        let args_hash = crate::util::args_identity(&req.args);
         if let Some(key) = opts.idempotency_key {
             if let Some(previous) = ctx.store.completed_call_by_key(key, &cap.id)? {
                 if previous.args_hash != args_hash {
@@ -486,7 +486,7 @@ impl Registry {
         // audited but does not claim a side effect or produce evidence.
         if let Some(run) = &ctx.run {
             if !req.dry_run {
-                let args_hash = crate::util::sha256_hex(req.args.to_string().as_bytes());
+                let args_hash = crate::util::args_identity(&req.args);
                 let outcome = result.as_ref().ok().and_then(|r| r.outcome.as_ref());
                 let evidence = crate::runs::evidence_for_effect(&cap.id, Some(cap.effect), &req.args, outcome);
                 let exit_code = evidence.iter().find_map(|e| e.exit_code);

@@ -1520,7 +1520,7 @@ impl Store {
                 None => None,
             },
         };
-        let args_hash = util::sha256_hex(args.to_string().as_bytes());
+        let args_hash = util::args_identity(args);
         let (_token, approval) = self.create_approval(crate::store_runs::NewApproval {
             run_id: run_id.as_deref(),
             task_id: None,

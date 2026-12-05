@@ -18,7 +18,7 @@ specific past bug; "not machine-checked" is stated rather than implied.
 | A file the text reader cannot represent is never sent through it. | A known binary extension, a NUL byte or invalid UTF-8 selects the binary view; a picture is checked by its header bytes. | Unit: `binary_files_are_not_offered_to_the_text_reader`, `a_picture_is_checked_by_its_bytes_not_only_its_name`. |
 | A document preview is text read from the archive, never markup that runs. | `ui/documents.rs` strips tags, leaves `<script>`/`<style>` out, decodes entities and caps the result. | Unit: `an_epub_reads_its_chapters_and_leaves_scripts_out`, `a_word_document_reads_its_paragraphs_and_entities`, `slides_and_sheets_read_their_text_and_a_bad_archive_is_not_a_crash`, `a_long_document_is_capped_at_a_character_boundary`. |
 | A device screenshot is a fixed `adb` read, returns a PNG, and only a person can ask for it. | `device.screenshot` is `human_only`, validates the PNG header and a 32 MB limit, and the pane sends no input to the device. | Unit: `a_device_name_cannot_leave_its_folder_or_lose_its_identity` in `devd-stacks`; `a_png_becomes_a_picture_and_junk_is_refused` in `devd-app`. |
-| A tap is inside the picture, not in a letterbox margin, and uses the device's own pixels. | `device_point` maps through the fitted image; `device.tap` sends a fixed `adb shell input tap` and is human-only. | Unit: `a_point_in_the_margin_is_not_a_tap_on_the_device`. |
+| A tap is inside the picture, not in a letterbox margin, and uses the device's own pixels. | `device_point` maps through the fitted image; `device.tap` sends a fixed `adb shell input tap` and is human-only. | Unit: `a_point_in_the_margin_is_not_a_tap_on_the_device`; property: `every_tap_that_lands_stays_inside_the_picture`. |
 | Typed text is one quoted shell argument and a key is from a named allowlist. | `device_text_arg` quotes `'`, maps spaces to `%s` and refuses control characters; `device_key_code` maps names to Android codes. | Unit: `device_text_is_one_quoted_argument_and_keys_are_named_codes`. |
 | A scroll is a bounded swipe inside the picture and in the direction of the content. | `scroll_swipe` bounds the travel and clamps it to the picture; `device.swipe` clamps the duration. | Unit: `a_wheel_turn_is_a_bounded_swipe_and_an_edge_still_moves`. |
 | Every crumb is an ancestor of the open file, and the last is the file. | `crumb_paths` folds both separators into one list; `breadcrumbs` only makes the ancestors buttons. | Unit: `every_crumb_is_an_ancestor_of_the_file`. |
@@ -39,6 +39,8 @@ specific past bug; "not machine-checked" is stated rather than implied.
 |---|---|---|
 | An agent cannot approve its own operation. | The approval service records the decider and refuses an agent actor for a decision. | Unit tests in `crates/devd-core`'s approval module and the HTTP approval tests. |
 | An approval matches the exact plan it was granted for. | The stored plan hash is compared; changed arguments do not match. | Unit tests in the approval store. |
+| Two calls with the same arguments have one identity, and two different calls do not. | `util::args_identity` hashes canonical JSON (sorted keys, no insignificant whitespace); approvals, idempotency keys and `tool_calls` all call it. | Property: `argument_identity_is_a_stable_canonical_hash` and `different_arguments_do_not_share_an_identity` in `crates/devd-core/tests/properties.rs`. |
+| A host's certificate and key are two files, and two hosts do not share one. | `cert_path_for_host` and `key_path_for_host` use the host as the file name rather than `Path::with_extension`. | Property: `every_valid_host_keeps_its_own_certificate_and_key` in `crates/devd-services/src/tls.rs`. |
 | A task is accepted only on recorded evidence, never on the model's claim. | `devd-agent`'s completion check reads evidence rows. | Tests in `crates/devd-agent`; see [`runs.md`](runs.md). |
 | Two non-isolated writers never run at once in one project. | The scheduler and the project write lease. | Unit tests in the team scheduler; the lease has an expiry and fencing value. |
 | A conversation's tools run only inside its project or worktree. | Every file and command capability is handed the conversation's working folder and refuses paths outside it. | Tests in `devd-agent`'s tool dispatch and the path guard. |
@@ -58,3 +60,9 @@ than assumed:
 * The approval and scheduler invariants rely on example tests rather than a
   generated model of interleavings. A state-machine property test of the approval
   queue is not written yet.
+* The argument-identity property checks canonicalisation and separation over
+  generated values; it does not prove SHA-256 collision resistance. A collision
+  would defeat it, and that is an assumption about the hash, not a theorem.
+* The certificate property generates valid ASCII labels. A hostile or non-ASCII
+  hostname is refused by `validate_hostname` before it can name a file, and that
+  refusal is example-tested, not generated.

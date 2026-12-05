@@ -482,6 +482,19 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     hex::encode(hasher.finalize())
 }
 
+/// The identity of a capability call's arguments: a hash of their canonical
+/// JSON form.
+///
+/// Two calls with the same arguments must hash the same however the object was
+/// built, and two calls that differ must not share a hash. `serde_json`'s object
+/// is a sorted map, so `to_string` is canonical (sorted keys, no insignificant
+/// whitespace); this is the one place that decides it, so an approval's
+/// `args_hash`, an idempotency key's record and a `tool_calls` row cannot
+/// disagree about what "the same arguments" means.
+pub fn args_identity(args: &serde_json::Value) -> String {
+    sha256_hex(args.to_string().as_bytes())
+}
+
 /// Truncate a string for display, appending an ellipsis marker.
 pub fn truncate(s: &str, max: usize) -> String {
     if s.len() <= max {

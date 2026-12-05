@@ -321,7 +321,7 @@ fn approvals_are_durable_single_use_and_expire() {
     let (store, _ctx, _dir) = fixture();
     let run_id = start(&store, "deploy");
     let args = json!({ "target": "box" });
-    let hash = devd_core::util::sha256_hex(args.to_string().as_bytes());
+    let hash = devd_core::util::args_identity(&args);
     let (token, record) = store
         .create_approval(NewApproval {
             run_id: Some(&run_id),

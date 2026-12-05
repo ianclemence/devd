@@ -449,6 +449,55 @@ mod tests {
     }
 
     #[test]
+    fn every_tap_that_lands_stays_inside_the_picture() {
+        // A deterministic generator over pane rectangles and picture sizes,
+        // including an origin that is not zero: a tap that is reported must be
+        // a pixel of the device, never one outside it.
+        let mut x: u64 = 0x0bad_c0de_1234_5678;
+        let mut next = move || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x
+        };
+        for _ in 0..2_000 {
+            let cw = 20.0 + (next() % 780) as f32;
+            let ch = 20.0 + (next() % 780) as f32;
+            let ox = (next() % 201) as f32 - 100.0;
+            let oy = (next() % 201) as f32 - 100.0;
+            let iw = 1.0 + (next() % 400) as f32;
+            let ih = 1.0 + (next() % 400) as f32;
+            let bounds = Bounds::new(gpui::point(px(ox), px(oy)), gpui::size(px(cw), px(ch)));
+            let image = (iw, ih);
+
+            // The pane's centre is always inside the fitted picture, wherever the
+            // picture sits in the pane.
+            let centre =
+                device_point(Some(bounds), image, px(ox + cw / 2.0), px(oy + ch / 2.0))
+                    .unwrap_or_else(|| panic!("the centre of {cw}x{ch} is not a tap on {iw}x{ih}"));
+            assert!(centre.0 < iw as u32 && centre.1 < ih as u32, "{centre:?}");
+            assert!(
+                (centre.0 as i32 - (iw / 2.0) as i32).abs() <= 1
+                    && (centre.1 as i32 - (ih / 2.0) as i32).abs() <= 1,
+                "the centre maps to {centre:?} of {iw}x{ih}"
+            );
+
+            // Any reported point is a real device pixel; the pane's own corners
+            // are in the letterbox unless the aspect ratios happen to match.
+            for _ in 0..8 {
+                let tx = ox + (next() % cw as u64) as f32;
+                let ty = oy + (next() % ch as u64) as f32;
+                if let Some((dx, dy)) = device_point(Some(bounds), image, px(tx), px(ty)) {
+                    assert!(
+                        dx < iw as u32 && dy < ih as u32,
+                        "a tap at {tx},{ty} mapped outside {iw}x{ih}: {dx},{dy}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_point_in_the_margin_is_not_a_tap_on_the_device() {
         let bounds = Bounds::new(
             gpui::point(px(0.0), px(0.0)),

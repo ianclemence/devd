@@ -913,6 +913,62 @@ mod tests {
     }
 
     #[test]
+    fn every_valid_host_keeps_its_own_certificate_and_key() {
+        let c = ctx("names");
+        let mut x: u64 = 0x7e57_4ce5_0bad_f00d;
+        let mut next = move || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x
+        };
+        let mut seen: std::collections::HashMap<std::path::PathBuf, String> =
+            std::collections::HashMap::new();
+        let mut checked = 0;
+        for _ in 0..1_000 {
+            // One to three labels of lowercase letters, digits and inner hyphens.
+            let labels = 1 + (next() % 3) as usize;
+            let host = (0..labels)
+                .map(|_| {
+                    let len = 1 + (next() % 12) as usize;
+                    let mut label: String = (0..len)
+                        .map(|_| {
+                            const ALPHABET: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789-";
+                            ALPHABET[(next() % ALPHABET.len() as u64) as usize] as char
+                        })
+                        .collect();
+                    if label.starts_with('-') || label.ends_with('-') {
+                        label = format!("a{label}a");
+                    }
+                    label
+                })
+                .collect::<Vec<_>>()
+                .join(".");
+            if devd_core::util::validate_hostname(&host).is_err() {
+                continue;
+            }
+            checked += 1;
+            let cert = cert_path_for_host(&c, &host);
+            let key = key_path_for_host(&c, &host);
+            assert_ne!(cert, key, "a certificate and its key are one file: {host}");
+            assert_eq!(
+                cert.file_name().unwrap().to_string_lossy(),
+                format!("{host}.crt"),
+                "the host is the file's name, dots and all"
+            );
+            assert_eq!(
+                key.file_name().unwrap().to_string_lossy(),
+                format!("{host}.key")
+            );
+            if let Some(other) = seen.insert(cert, host.clone()) {
+                assert_eq!(other, host, "two hosts share a certificate path");
+            }
+        }
+        assert!(checked > 500, "the generator produced only {checked} valid hosts");
+        let _ = std::fs::remove_dir_all(c.paths.root());
+    }
+
+    #[test]
     fn a_hostile_hostname_is_refused() {
         let c = ctx("bad");
         // A newline in a name would let an injected line reach the nginx
