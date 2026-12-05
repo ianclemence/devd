@@ -11,7 +11,7 @@ Packages for all three platforms are built by `.github/workflows/release.yml`:
 
 - A push to `gpui-native` (or a manual run) builds and uploads the packages as workflow artifacts, so a problem shows up before a release.
 - A tag `v<version>` builds them again and creates a **draft** release with the packages and `SHA256SUMS.txt`. The body is the version's section of `CHANGELOG.md` and a short install table.
-- A person reads the draft, signs the checksum file on their own machine (`devd update sign SHA256SUMS.txt`, with `DEVD_RELEASE_KEY_FILE` set), attaches `SHA256SUMS.txt.sig`, and publishes. The signing key is never given to CI. A release without the signature installs by hand, but `devd update` refuses it.
+- The draft job signs `SHA256SUMS.txt` with the repository secret `DEVD_RELEASE_KEY`, using the Linux `devd` binary from the same build (`devd update sign`). If the secret is missing the job fails rather than publishing a release `devd update` cannot verify. A person reads the signed draft and publishes it.
 
 Packaging is in `installer/devd-app.nsi` (Windows), `scripts/package-macos.sh` and `scripts/package-linux.sh`. The older local scripts below still build the previous web-view window's installer.
 
@@ -125,13 +125,12 @@ will read when it exists.
 3. Documentation updated: `README.md`, `docs/security.md`, `docs/platforms.md`
    (what has been run where) and `docs/architecture.md` where the release
    changed what they describe.
-4. `SHA256SUMS.txt` is signed. Set `DEVD_RELEASE_KEY_FILE` to the maintainer's
-   key file before `scripts/release-installer.ps1`, which runs
-   `devd update sign dist/SHA256SUMS.txt` and writes `SHA256SUMS.txt.sig`. Attach
-   both. A release without the signature still installs by hand, but
-   `devd update` refuses it. The matching public key is `RELEASE_PUBLIC_KEY` in
-   `crates/devd-core/src/update.rs`; `devd update keygen --out <file>` makes a
-   pair.
+4. `SHA256SUMS.txt` is signed. The draft job in `.github/workflows/release.yml`
+   reads `secrets.DEVD_RELEASE_KEY` and runs `devd update sign` with the Linux
+   binary from the same build; it fails if the secret is missing. For a local
+   build, set `DEVD_RELEASE_KEY_FILE` and run `devd update sign`. The matching
+   public key is `RELEASE_PUBLIC_KEY` in `crates/devd-core/src/update.rs`;
+   `devd update keygen --out <file>` makes a pair.
 5. `git status` clean after committing, `git push origin main` done.
 6. Artifacts built and executed on each platform being published.
 7. Tag created and pushed, release published, assets uploaded.

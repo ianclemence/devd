@@ -10,7 +10,7 @@ specific past bug; "not machine-checked" is stated rather than implied.
 
 | Invariant | Enforced by | Checked by |
 |---|---|---|
-| Every byte range drawn from a link, a file name or a `devd://` address is inside its string and on a UTF-8 character boundary. | `links::find` trims by `char_indices`; `ui/markdown` maps marks from those ranges. | Property: `every_link_range_is_a_character_boundary_inside_the_text` and `presenting_text_makes_valid_ranges_and_never_loses_characters` in `crates/devd-app-core/tests/properties.rs`. |
+| Every byte range drawn from a link, a file name or a `devd://` address is inside its string and on a UTF-8 character boundary. | `links::find` trims by `char_indices`; `ui/markdown` maps marks from those ranges. | Property: `every_link_range_is_a_character_boundary_inside_the_text` in `crates/devd-app-core/tests/properties.rs`, and `presented_chip_ranges_are_character_boundaries_in_the_drawn_text` in `crates/devd-app/src/ui/links.rs`. |
 | Ranges are in order and do not overlap. | `find` scans left to right and never rewinds; `present` skips a range that starts before the previous end. | Same property test. |
 | A text layout's positions are read only after that layout has been prepainted. | The mark canvas computes `position_for_index` in its **paint** closure; the text element is prepainted before any paint. | Reproduced and fixed in 0.45.5 (`crates/devd-app/src/ui/markdown.rs`); the route `/assistant/<id>` for the failing conversation is the regression case. |
 | A Markdown table's head, alignment and every row have the same number of cells. | `markdown::parse` only emits a table when `head.len() == align.len()` and resizes rows. | Property: `markdown_parsing_is_total_and_keeps_its_shape`. |
