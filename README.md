@@ -1,4 +1,4 @@
-# devd
+﻿# devd
 
 > **Everything behind the code.**
 >
@@ -10,9 +10,9 @@
 
 devd is the development server you would otherwise assemble by hand: a web server, a database, a few runtimes, a hosts file, and every piece wired to every other. It knows what is installed, what is running and what each project needs, and it shows all of it in one place.
 
-- **It finds your project.** Browse to the folder with your operating system's own dialog. devd reads what is inside — the stack, the package manager, the runtimes it asks for, the services it talks to — and sets it up from there.
+- **It finds your project.** Browse to the folder with your operating system's own dialog. devd reads what is inside â€” the stack, the package manager, the runtimes it asks for, the services it talks to â€” and sets it up from there.
 - **It gives every project a name.** `blog.test`, over HTTPS, with a certificate from devd's own certificate authority. A Laravel app, a Next.js site, a Django API and a Rails app all sit in the same list.
-- **It serves your dev servers too.** Point a hostname at a program that is already running — `devd site create api --upstream 3000` — and a Node, Python or Rails dev server gets the same `.test` name and HTTPS.
+- **It serves your dev servers too.** Point a hostname at a program that is already running â€” `devd site create api --upstream 3000` â€” and a Node, Python or Rails dev server gets the same `.test` name and HTTPS.
 - **It runs the services.** PHP, nginx or Apache, MariaDB, Redis and a mail catcher are installed (or adopted from where they already are), started, health-checked and kept running. A service is "Ready" only after it has answered, not because its port is open.
 - **It fits around what you already run.** Park a folder and every project in it becomes a site; use the Apache and Redis you have as they are; move a database off an existing MySQL with one command; start the stack when you sign in.
 - **It sees what you already have.** MySQL, Redis, PostgreSQL and Docker are detected, never assumed healthy and never replaced. You decide whether devd uses them, watches them or leaves them alone.
@@ -34,7 +34,7 @@ Everything in devd follows from these, and they are why it can be trusted with y
 - **Approval is enforced, not suggested.** Destructive, privileged and remote operations return a plan and wait for an explicit human decision. An agent cannot approve its own action, and a declined operation never runs, from any interface.
 
 ```
-you or an agent → capability registry → plan, tier, approval, audit → the work
+you or an agent â†’ capability registry â†’ plan, tier, approval, audit â†’ the work
 ```
 
 Machine-level changes are always their own approved step. Creating a site never edits your hosts file; `devd hosts sync` does, and asks first.
@@ -49,7 +49,7 @@ A project can declare its dev processes in `devd.yml`. devd shows the exact comm
 
 ## An agent team that works and proves it
 
-Describe what you want built (`devd team start "…" --project .`, or Assistant → Team runs in the window). A planner proposes tasks; you approve the plan; specialists work in parallel in isolated copies of the project. A task counts only when devd can see the files that changed and a check that passed. Configure providers, and which model does which work, under **Models**. See [`docs/agents.md`](docs/agents.md).
+Describe what you want built (`devd team start "â€¦" --project .`, or Assistant â†’ Team runs in the window). A planner proposes tasks; you approve the plan; specialists work in parallel in isolated copies of the project. A task counts only when devd can see the files that changed and a check that passed. Configure providers, and which model does which work, under **Models**. See [`docs/agents.md`](docs/agents.md).
 
 A conversation, a team run, a scheduled job and an API call write the same record: steps, capability calls, evidence, approvals and a replayable timeline. The conversation header and the team run open that record in place; there is no separate place to look. See [`docs/runs.md`](docs/runs.md).
 
@@ -190,7 +190,6 @@ part comes up.
 | [`docs/daemon.md`](docs/daemon.md) | The resident process, service ownership, maintenance, names and signed updates. |
 | [`docs/desktop.md`](docs/desktop.md) | The native window: startup, data, security, packaging and troubleshooting. |
 | [`docs/invariants.md`](docs/invariants.md) | The rules the window and the harness rely on, and how each is checked. |
-| [`docs/t3code.md`](docs/t3code.md) | What devd compared with T3 Code, what was ported, and what was deliberately not. |
 | [`docs/setup.md`](docs/setup.md) | What devd needs on a machine and how each requirement is met. |
 | [`docs/releasing.md`](docs/releasing.md) | How a release is built, signed and published. |
 | [`CHANGELOG.md`](CHANGELOG.md) | Release history. |
@@ -210,7 +209,7 @@ cargo test --workspace            # everything
 
 MIT. See [`LICENSE`](LICENSE).
 
-devd downloads the runtimes it manages — PHP, Node.js, Go, nginx and MariaDB — from their publishers on first use, and verifies each against the digest the publisher gives; where a publisher gives none, the install says so rather than pretending. Nothing else is shipped as a separate binary.
+devd downloads the runtimes it manages â€” PHP, Node.js, Go, nginx and MariaDB â€” from their publishers on first use, and verifies each against the digest the publisher gives; where a publisher gives none, the install says so rather than pretending. Nothing else is shipped as a separate binary.
 
 The one native library in the build is [`portable-pty`](https://crates.io/crates/portable-pty) (MIT, from the wezterm project), which is what gives the integrated terminal a real PTY on Windows, Linux and macOS. It is compiled in rather than downloaded.
 
