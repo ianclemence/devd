@@ -13,8 +13,8 @@ use std::time::Duration;
 
 use devd_app_core::sync::{Backend, QueryKey, Reply};
 use gpui::{
-    AnyElement, Bounds, Context, ImageSource, MouseButton, MouseDownEvent, ObjectFit, Pixels,
-    RenderImage, canvas, div, img, prelude::*, px,
+    AnyElement, Bounds, Context, FocusHandle, ImageSource, KeyDownEvent, MouseButton,
+    MouseDownEvent, ObjectFit, Pixels, RenderImage, canvas, div, img, prelude::*, px,
 };
 use serde_json::{Value, json};
 
@@ -34,6 +34,8 @@ pub struct DeviceUi {
     pub live_size: (f32, f32),
     /// Where the picture was drawn, measured during prepaint.
     pub bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// Where keys go after the picture is pressed.
+    pub focus: Option<FocusHandle>,
     /// Why the last capture failed, when it did.
     pub error: Option<String>,
     /// The loop asking for frames; dropping it stops the loop.
@@ -49,6 +51,9 @@ pub fn view(shell: &mut Shell, cx: &mut Context<Shell>) -> AnyElement {
     let key = QueryKey::bare("toolchain.devices");
     let snap = devd(cx).sync.watch(&key);
     let devices: Vec<Value> = snap.list("").to_vec();
+    if shell.pane.device_ui.focus.is_none() {
+        shell.pane.device_ui.focus = Some(cx.focus_handle());
+    }
     let usable: Vec<&Value> = devices
         .iter()
         .filter(|d| d["usable"] == json!(true))
@@ -129,8 +134,11 @@ pub fn view(shell: &mut Shell, cx: &mut Context<Shell>) -> AnyElement {
             let bounds = shell.pane.device_ui.bounds.clone();
             let clicked = bounds.clone();
             let image_size = shell.pane.device_ui.live_size;
-            let chosen = serial.clone();
-            div()
+            let tapped = serial.clone();
+            let typed = serial.clone();
+            let focus = shell.pane.device_ui.focus.clone();
+            let click_focus = focus.clone();
+            let mut picture = div()
                 .relative()
                 .flex_1()
                 .min_h_0()
@@ -157,7 +165,10 @@ pub fn view(shell: &mut Shell, cx: &mut Context<Shell>) -> AnyElement {
                 )
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(move |_this, ev: &MouseDownEvent, _, cx| {
+                    cx.listener(move |_this, ev: &MouseDownEvent, window, cx| {
+                        if let Some(f) = &click_focus {
+                            window.focus(f);
+                        }
                         if let Some((x, y)) = device_point(
                             clicked.get(),
                             image_size,
@@ -167,13 +178,51 @@ pub fn view(shell: &mut Shell, cx: &mut Context<Shell>) -> AnyElement {
                             crate::state::send_call(
                                 cx,
                                 "device.tap",
-                                json!({"serial": chosen.clone(), "x": x, "y": y}),
+                                json!({"serial": tapped.clone(), "x": x, "y": y}),
                             );
                             cx.notify();
                         }
                     }),
                 )
-                .into_any_element()
+                .on_key_down(cx.listener(move |_this, ev: &KeyDownEvent, _, cx| {
+                    let k = &ev.keystroke;
+                    let named = match k.key.as_str() {
+                        "enter" => Some("enter"),
+                        "tab" => Some("tab"),
+                        "backspace" => Some("delete"),
+                        "escape" => Some("escape"),
+                        "up" => Some("up"),
+                        "down" => Some("down"),
+                        "left" => Some("left"),
+                        "right" => Some("right"),
+                        "home" => Some("home"),
+                        _ => None,
+                    };
+                    let call = if k.modifiers.control && k.key == "v" {
+                        cx.read_from_clipboard()
+                            .and_then(|c| c.text())
+                            .map(|words| ("device.text", json!({"serial": typed.clone(), "text": words})))
+                    } else if let Some(name) = named {
+                        Some(("device.key", json!({"serial": typed.clone(), "key": name})))
+                    } else if k.key == "space" {
+                        Some(("device.text", json!({"serial": typed.clone(), "text": " "})))
+                    } else if !k.modifiers.control && !k.modifiers.alt {
+                        k.key_char
+                            .as_deref()
+                            .filter(|c| !c.is_empty())
+                            .map(|c| ("device.text", json!({"serial": typed.clone(), "text": c})))
+                    } else {
+                        None
+                    };
+                    if let Some((capability, args)) = call {
+                        crate::state::send_call(cx, capability, args);
+                        cx.stop_propagation();
+                    }
+                }));
+            if let Some(f) = &focus {
+                picture = picture.track_focus(f);
+            }
+            picture.into_any_element()
         } else {
             div()
                 .flex_1()
