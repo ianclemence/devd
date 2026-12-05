@@ -9,12 +9,13 @@
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use devd_app_core::sync::{Backend, QueryKey, Reply};
 use gpui::{
     AnyElement, Bounds, Context, FocusHandle, ImageSource, KeyDownEvent, MouseButton,
-    MouseDownEvent, ObjectFit, Pixels, RenderImage, canvas, div, img, prelude::*, px,
+    MouseDownEvent, ObjectFit, Pixels, RenderImage, ScrollWheelEvent, canvas, div, img, prelude::*,
+    px,
 };
 use serde_json::{Value, json};
 
@@ -36,6 +37,8 @@ pub struct DeviceUi {
     pub bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// Where keys go after the picture is pressed.
     pub focus: Option<FocusHandle>,
+    /// When the last wheel gesture was sent, so a fast wheel is a few swipes.
+    pub scrolled: Option<Instant>,
     /// Why the last capture failed, when it did.
     pub error: Option<String>,
     /// The loop asking for frames; dropping it stops the loop.
@@ -136,6 +139,8 @@ pub fn view(shell: &mut Shell, cx: &mut Context<Shell>) -> AnyElement {
             let image_size = shell.pane.device_ui.live_size;
             let tapped = serial.clone();
             let typed = serial.clone();
+            let wheeled = serial.clone();
+            let wheel_bounds = bounds.clone();
             let focus = shell.pane.device_ui.focus.clone();
             let click_focus = focus.clone();
             let mut picture = div()
@@ -184,6 +189,36 @@ pub fn view(shell: &mut Shell, cx: &mut Context<Shell>) -> AnyElement {
                         }
                     }),
                 )
+                .on_scroll_wheel(cx.listener(move |this, ev: &ScrollWheelEvent, window, cx| {
+                    let step = -f64::from(ev.delta.pixel_delta(window.line_height()).y);
+                    let due = this
+                        .pane
+                        .device_ui
+                        .scrolled
+                        .is_none_or(|last| last.elapsed() > Duration::from_millis(60));
+                    if due
+                        && let Some((x, y)) = device_point(
+                            wheel_bounds.get(),
+                            image_size,
+                            ev.position.x,
+                            ev.position.y,
+                        )
+                        && let Some((x1, y1, x2, y2)) = scroll_swipe((x, y), image_size, step)
+                    {
+                        crate::state::send_call(
+                            cx,
+                            "device.swipe",
+                            json!({
+                                "serial": wheeled.clone(),
+                                "x1": x1, "y1": y1, "x2": x2, "y2": y2,
+                                "duration_ms": 110
+                            }),
+                        );
+                        this.pane.device_ui.scrolled = Some(Instant::now());
+                        cx.notify();
+                    }
+                    cx.stop_propagation();
+                }))
                 .on_key_down(cx.listener(move |_this, ev: &KeyDownEvent, _, cx| {
                     let k = &ev.keystroke;
                     let named = match k.key.as_str() {
@@ -374,9 +409,44 @@ fn device_point(
     Some((dx.min(iw as u32 - 1), dy.min(ih as u32 - 1)))
 }
 
+/// A wheel turn as a swipe on the device. The wheel moves the content, so a
+/// downward turn swipes the finger upward; the travel is bounded and kept inside
+/// the picture.
+fn scroll_swipe(
+    point: (u32, u32),
+    image: (f32, f32),
+    step: f64,
+) -> Option<(u32, u32, u32, u32)> {
+    let (iw, ih) = (image.0 as u32, image.1 as u32);
+    if step == 0.0 || iw == 0 || ih == 0 {
+        return None;
+    }
+    let (x, y) = (point.0.min(iw - 1), point.1.min(ih - 1));
+    let travel = (step.abs().min(120.0) * 0.8).clamp(40.0, 160.0) as u32;
+    let (y1, y2) = if step < 0.0 {
+        (y.saturating_add(travel).min(ih - 1), y.saturating_sub(travel))
+    } else {
+        (y.saturating_sub(travel), y.saturating_add(travel).min(ih - 1))
+    };
+    (y1 != y2).then_some((x, y1, x, y2))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_wheel_turn_is_a_bounded_swipe_and_an_edge_still_moves() {
+        let down = scroll_swipe((50, 100), (100.0, 200.0), -10.0).unwrap();
+        assert!(down.1 > down.3, "a downward turn moves the finger up: {down:?}");
+        let up = scroll_swipe((50, 100), (100.0, 200.0), 10.0).unwrap();
+        assert!(up.1 < up.3, "an upward turn moves the finger down: {up:?}");
+        // At the top edge the gesture is still a move, not a zero-length swipe.
+        let top = scroll_swipe((50, 0), (100.0, 200.0), 10.0).unwrap();
+        assert!(top.1 < top.3, "{top:?}");
+        assert_eq!(scroll_swipe((50, 100), (100.0, 200.0), 0.0), None);
+        assert_eq!(scroll_swipe((50, 100), (0.0, 0.0), 10.0), None);
+    }
 
     #[test]
     fn a_point_in_the_margin_is_not_a_tap_on_the_device() {

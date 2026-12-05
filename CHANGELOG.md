@@ -10,6 +10,23 @@ may change capability identifiers where the design was wrong.
 
 ---
 
+## [0.45.11] - 2026-12-05 - Scroll the device
+
+### Added
+
+- **The Device pane scrolls.** A wheel turn over the picture sends `device.swipe`, from the point under
+  the pointer and in the direction the content should move. Fast turns are coalesced, and the gesture is
+  kept inside the picture.
+- **`device.swipe`** runs a fixed `adb shell input swipe`, with a duration clamped to 30–2000 ms. It is
+  person-only, like the other device input.
+
+### Tests
+
+- A downward turn becomes an upward finger swipe and the reverse; the top edge still produces a
+  non-zero gesture; a zero turn or an empty picture produces nothing.
+
+---
+
 ## [0.45.10] - 2026-12-05 - Type on the device
 
 ### Added

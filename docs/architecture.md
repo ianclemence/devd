@@ -273,9 +273,10 @@ phones and emulators `toolchain.devices` can see and shows the chosen one's scre
 refreshing while the pane is open. The picture is the `device.screenshot`
 capability: a person-only read that runs a fixed `adb` command, stores one PNG and
 returns its path. Pressing the picture sends one `device.tap` at the point under
-the pointer, mapped through the letterboxed image; typing sends `device.text` and
-the named keys send `device.key`. Each is a fixed `adb shell input` command and
-person-only; nothing is run on the device beyond the named input.
+the pointer, mapped through the letterboxed image; typing sends `device.text`,
+the named keys send `device.key`, and the wheel sends `device.swipe`. Each is a
+fixed `adb shell input` command and person-only; nothing is run on the device
+beyond the named input.
 
 ## Choosing a folder
 
