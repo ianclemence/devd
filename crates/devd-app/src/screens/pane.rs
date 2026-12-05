@@ -43,6 +43,8 @@ pub enum Tab {
     Terminal,
     /// The shared browser.
     Browser,
+    /// A connected Android device or emulator.
+    Device,
 }
 
 /// What the panels remember.
@@ -52,6 +54,10 @@ pub struct PaneUi {
     pub terminal: bool,
     /// Whether the browser panel is open.
     pub browser: bool,
+    /// Whether the device panel is open.
+    pub device: bool,
+    /// What the device panel remembers.
+    pub device_ui: super::device::DeviceUi,
     /// Whether the browser has taken the window: the conversation steps aside so the page is the
     /// thing being looked at, the way a browser outside devd would be.
     pub browser_maximised: bool,
@@ -67,12 +73,13 @@ impl PaneUi {
         match tab {
             Tab::Terminal => self.terminal = true,
             Tab::Browser => self.browser = true,
+            Tab::Device => self.device = true,
         }
     }
 
     /// Whether any panel is open.
     pub fn any(&self) -> bool {
-        self.terminal || self.browser
+        self.terminal || self.browser || self.device
     }
 }
 
@@ -220,6 +227,7 @@ impl Shell {
         match tab {
             Tab::Terminal => self.pane.terminal = !self.pane.terminal,
             Tab::Browser => self.pane.browser = !self.pane.browser,
+            Tab::Device => self.pane.device = !self.pane.device,
         }
         self.present(cx);
         cx.notify();
@@ -267,6 +275,7 @@ pub fn strip(shell: &mut Shell, cx: &mut Context<Shell>) -> AnyElement {
             // Named on hover, like the rail: a globe and a prompt glyph alone do not say what opens.
             .tooltip(ui::tip(match tab {
                 Tab::Browser => "Browser",
+                Tab::Device => "Device",
                 Tab::Terminal => "Terminal",
             }))
             .child(ui::icon(icon, 16.0, if on { t.text } else { t.muted }))
@@ -281,7 +290,9 @@ pub fn strip(shell: &mut Shell, cx: &mut Context<Shell>) -> AnyElement {
             }))
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.toggle_pane(tab, cx)))
     };
-    let (browser_on, terminal_on) = (shell.pane.browser, shell.pane.terminal);
+    let (browser_on, device_on, terminal_on) =
+        (shell.pane.browser, shell.pane.device, shell.pane.terminal);
+    let device_live = shell.pane.device_ui.frame.is_some();
     div()
         .w(px(44.0))
         .h_full()
@@ -302,6 +313,14 @@ pub fn strip(shell: &mut Shell, cx: &mut Context<Shell>) -> AnyElement {
             cx,
         ))
         .child(button(
+            "pane.device",
+            "device",
+            Tab::Device,
+            device_on,
+            device_live,
+            cx,
+        ))
+        .child(button(
             "pane.terminal",
             "terminal",
             Tab::Terminal,
@@ -318,7 +337,10 @@ pub fn pane(shell: &mut Shell, row: f32, room: f32, cx: &mut Context<Shell>) -> 
         return None;
     }
     let t = theme(cx).clone();
-    let both = shell.pane.browser && shell.pane.terminal;
+    let open = usize::from(shell.pane.browser)
+        + usize::from(shell.pane.device)
+        + usize::from(shell.pane.terminal);
+    let both = open > 1;
     // Alone, a pane takes the room; beside another pane, it stays the compact column. Either way it never takes
     // the conversation's own minimum: `room` is what is left once that is kept. Taking a share of the window with
     // nothing kept for the conversation squeezed it to a sliver when the terminal opened.
@@ -375,6 +397,31 @@ pub fn pane(shell: &mut Shell, row: f32, room: f32, cx: &mut Context<Shell>) -> 
                 .flex_col()
                 .child(parts.body),
         );
+        if both {
+            panel = panel.border_b_1().border_color(t.line);
+        }
+        column = column.child(panel);
+    }
+    if shell.pane.device {
+        let close = icon_button(
+            "pane.device.close",
+            "x",
+            cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_pane(Tab::Device, cx)),
+            &t,
+        );
+        let mut panel = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .child(header(
+                "Device",
+                Vec::new(),
+                div().into_any_element(),
+                vec![close],
+                &t,
+            ))
+            .child(super::device::view(shell, cx));
         if both {
             panel = panel.border_b_1().border_color(t.line);
         }

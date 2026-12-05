@@ -268,6 +268,13 @@ runs in a separate process and cannot reach the window's state. The HTML client
 uses a sandboxed iframe for the same preview; in both, a previewed site cannot
 navigate the interface.
 
+**The window can show a device.** The Assistant's Device pane lists the Android
+phones and emulators `toolchain.devices` can see and shows the chosen one's screen,
+refreshing while the pane is open. The picture is the `device.screenshot`
+capability: a person-only read that runs a fixed `adb` command, stores one PNG and
+returns its path. It is a view, not a remote control; taps and keys are not sent to
+the device.
+
 ## Choosing a folder
 
 A person finds a project by looking at their device, not by typing a path. That

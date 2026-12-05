@@ -125,6 +125,12 @@ const ICONS: &[(&str, &str)] = &[
         ),
     ),
     (
+        "device",
+        icon!(
+            r#"<rect x="4.500" y="2.500" width="7" height="11" rx="1.500"/><path d="M7 11.300h2"/>"#
+        ),
+    ),
+    (
         "terminal",
         icon!(
             r#"<rect x="2" y="3" width="12" height="10" rx="1.300"/><path d="m4.800 6.300 2 1.700-2 1.700M8.500 10h2.700"/>"#

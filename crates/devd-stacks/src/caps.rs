@@ -37,6 +37,26 @@ fn stacks(ctx: &Ctx) -> StackRegistry {
     StackRegistry::with_extensions(&ctx.paths.root().join("stacks"))
 }
 
+/// A screenshot's file name: only characters a file may hold, and the serial
+/// kept short enough that two devices still make two files.
+fn device_shot_name(serial: &str) -> String {
+    let safe: String = serial
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .take(48)
+        .collect();
+    let at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let safe = if safe.is_empty() {
+        "device".to_string()
+    } else {
+        safe
+    };
+    format!("device-{safe}-{at}.png")
+}
+
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 struct NoArgs {}
 
@@ -187,6 +207,12 @@ struct ExecArgs {
     /// Seconds before the command is stopped (default 180; raise it for a long build).
     #[serde(default)]
     timeout_secs: Option<u64>,
+}
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+struct DeviceShot {
+    /// Serial from `toolchain.devices`.
+    serial: String,
 }
 
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
@@ -1499,6 +1525,75 @@ pub fn register(reg: &mut Registry) -> Result<()> {
         },
     )?;
 
+    reg.define::<DeviceShot>("device.screenshot", "Screenshot an Android device")
+    .description("Captures the screen of an Android device or emulator as a PNG, stores it in devd's uploads, and returns its path. The device is named by the serial from toolchain.devices. This is a person's view of their device, so only a person can call it.")
+    .tier(Tier::Exec)
+    .effect(Effect::Write)
+    .human_only()
+    .dry_run()
+    .idempotent()
+    .handlers(
+        |_, a| read_plan("device.screenshot", format!("capture the screen of {}", a.serial)),
+        |ctx, a| {
+            let r = stacks(ctx);
+            let adb = r.tool("adb").map(|t| t.probe(&toolchain::managed_dirs(ctx)));
+            if !adb.as_ref().map(|a| a.installed).unwrap_or(false) {
+                return Err(DevdError::conflict("adb is not installed; install it with toolchain.install { tool: \"adb\" }"));
+            }
+            let dirs = toolchain::managed_dirs(ctx);
+            let remote = "/sdcard/devd-screen.png";
+            let uploads = ctx.paths.root().join("uploads");
+            std::fs::create_dir_all(&uploads)?;
+            let local = uploads.join(device_shot_name(&a.serial));
+            let run = |args: &[&str]| -> Result<exec::RunResult> {
+                let argv = args.iter().map(|s| s.to_string()).collect();
+                exec::run_streaming(
+                    &exec::RunSpec {
+                        argv,
+                        cwd: std::env::temp_dir(),
+                        env: vec![],
+                        extra_path: dirs.clone(),
+                        timeout: Some(std::time::Duration::from_secs(30)),
+                    },
+                    &AtomicBool::new(false),
+                    None,
+                    &mut |_| {},
+                )
+            };
+            let shot = run(&["adb", "-s", &a.serial, "shell", "screencap", "-p", remote])?;
+            if !shot.ok {
+                return Err(DevdError::invalid(format!(
+                    "adb could not capture the screen of {}: {}",
+                    a.serial,
+                    shot.tail.last().cloned().unwrap_or_else(|| "no output".into())
+                )));
+            }
+            let path = local.display().to_string();
+            let pulled = run(&["adb", "-s", &a.serial, "pull", remote, &path])?;
+            if !pulled.ok {
+                return Err(DevdError::invalid(format!(
+                    "adb could not fetch the screenshot from {}: {}",
+                    a.serial,
+                    pulled.tail.last().cloned().unwrap_or_else(|| "no output".into())
+                )));
+            }
+            let _ = run(&["adb", "-s", &a.serial, "shell", "rm", "-f", remote]);
+            let bytes = std::fs::read(&local)?;
+            if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+                let _ = std::fs::remove_file(&local);
+                return Err(DevdError::invalid("the device did not return a PNG"));
+            }
+            if bytes.len() > 32 * 1024 * 1024 {
+                let _ = std::fs::remove_file(&local);
+                return Err(DevdError::invalid("the screenshot is larger than 32 MB"));
+            }
+            Ok(Outcome::with_data(
+                format!("captured {} bytes", bytes.len()),
+                json!({"path": path, "bytes": bytes.len(), "serial": a.serial}),
+            ))
+        },
+    )?;
+
     reg.define::<NoArgs>("toolchain.eas_projects", "Expo projects linked to this machine")
     .description("The Expo projects this machine is signed in to, with the slug and the account that owns them. Needs the EAS CLI and an Expo account; if EAS is not signed in it says so rather than guessing.")
     .tier(Tier::Read)
@@ -1858,6 +1953,17 @@ mod verify_tests {
         ];
         let ids: Vec<String> = checks_of(&tasks, None).into_iter().map(|t| t.id).collect();
         assert_eq!(ids, vec!["lint", "build", "test"], "a server, a destructive task and one that cannot run are not checks; test and tests are one");
+    }
+
+    #[test]
+    fn a_device_name_cannot_leave_its_folder_or_lose_its_identity() {
+        let name = device_shot_name("emulator-5554");
+        assert!(name.starts_with("device-emulator-5554-"), "{name}");
+        assert!(name.ends_with(".png"));
+        assert!(!device_shot_name("../../evil").contains(".."));
+        assert!(!device_shot_name("a/b\\c").contains('/'));
+        assert!(!device_shot_name("a/b\\c").contains('\\'));
+        assert!(device_shot_name("").starts_with("device-device-"));
     }
 
     #[test]
