@@ -6,12 +6,15 @@
 //! leaving devd. It is a view, not a remote control: the device still belongs to
 //! its owner, and only a person can capture it.
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
 use devd_app_core::sync::{Backend, QueryKey, Reply};
 use gpui::{
-    AnyElement, Context, ImageSource, ObjectFit, RenderImage, div, img, prelude::*, px,
+    AnyElement, Bounds, Context, ImageSource, MouseButton, MouseDownEvent, ObjectFit, Pixels,
+    RenderImage, canvas, div, img, prelude::*, px,
 };
 use serde_json::{Value, json};
 
@@ -27,6 +30,10 @@ pub struct DeviceUi {
     pub serial: Option<String>,
     /// The latest picture.
     pub frame: Option<Arc<RenderImage>>,
+    /// The picture's own pixel size, so a point in the pane can be a point on the device.
+    pub live_size: (f32, f32),
+    /// Where the picture was drawn, measured during prepaint.
+    pub bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// Why the last capture failed, when it did.
     pub error: Option<String>,
     /// The loop asking for frames; dropping it stops the loop.
@@ -119,7 +126,12 @@ pub fn view(shell: &mut Shell, cx: &mut Context<Shell>) -> AnyElement {
             )
             .into_any_element()
         } else if let Some(frame) = &shell.pane.device_ui.frame {
+            let bounds = shell.pane.device_ui.bounds.clone();
+            let clicked = bounds.clone();
+            let image_size = shell.pane.device_ui.live_size;
+            let chosen = serial.clone();
             div()
+                .relative()
                 .flex_1()
                 .min_h_0()
                 .w_full()
@@ -132,6 +144,34 @@ pub fn view(shell: &mut Shell, cx: &mut Context<Shell>) -> AnyElement {
                         .object_fit(ObjectFit::Contain)
                         .w_full()
                         .h_full(),
+                )
+                .child(
+                    canvas(
+                        move |b, _, _| bounds.set(Some(b)),
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full(),
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |_this, ev: &MouseDownEvent, _, cx| {
+                        if let Some((x, y)) = device_point(
+                            clicked.get(),
+                            image_size,
+                            ev.position.x,
+                            ev.position.y,
+                        ) {
+                            crate::state::send_call(
+                                cx,
+                                "device.tap",
+                                json!({"serial": chosen.clone(), "x": x, "y": y}),
+                            );
+                            cx.notify();
+                        }
+                    }),
                 )
                 .into_any_element()
         } else {
@@ -203,10 +243,11 @@ fn keep_live(shell: &mut Shell, serial: &str, cx: &mut Context<Shell>) {
                     return false;
                 }
                 match got {
-                    Ok(frame) => {
+                    Ok((frame, width, height)) => {
                         if let Some(old) = this.pane.device_ui.frame.replace(frame) {
                             cx.drop_image(old, None);
                         }
+                        this.pane.device_ui.live_size = (width, height);
                         this.pane.device_ui.error = None;
                     }
                     Err(error) => this.pane.device_ui.error = Some(error),
@@ -225,7 +266,10 @@ fn keep_live(shell: &mut Shell, serial: &str, cx: &mut Context<Shell>) {
 }
 
 /// Ask for one PNG and make it a picture the GPU draws.
-fn next_frame(backend: &dyn Backend, serial: &str) -> Result<Arc<RenderImage>, String> {
+fn next_frame(
+    backend: &dyn Backend,
+    serial: &str,
+) -> Result<(Arc<RenderImage>, f32, f32), String> {
     let reply = backend
         .invoke("device.screenshot", &json!({ "serial": serial }))
         .map_err(|e| e.message.clone())?;
@@ -242,20 +286,61 @@ fn next_frame(backend: &dyn Backend, serial: &str) -> Result<Arc<RenderImage>, S
 
 /// A PNG as the picture the GPU draws. Its pixels are blue-first, as the Browser
 /// pane's frames are.
-fn frame_from_png(bytes: &[u8]) -> Result<Arc<RenderImage>, String> {
+fn frame_from_png(bytes: &[u8]) -> Result<(Arc<RenderImage>, f32, f32), String> {
     let mut rgba = image::load_from_memory_with_format(bytes, image::ImageFormat::Png)
         .map_err(|e| format!("the screenshot was not a PNG: {e}"))?
         .into_rgba8();
+    let (width, height) = (rgba.width() as f32, rgba.height() as f32);
     for pixel in rgba.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
     let frame = image::Frame::new(rgba);
-    Ok(Arc::new(RenderImage::new([frame])))
+    Ok((Arc::new(RenderImage::new([frame])), width, height))
+}
+
+/// A point in the pane as a point on the device. The picture is letterboxed, so
+/// points in the margins are not taps on the device.
+fn device_point(
+    bounds: Option<Bounds<Pixels>>,
+    image: (f32, f32),
+    x: Pixels,
+    y: Pixels,
+) -> Option<(u32, u32)> {
+    let bounds = bounds?;
+    let (cw, ch) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+    let (iw, ih) = image;
+    if cw <= 0.0 || ch <= 0.0 || iw <= 0.0 || ih <= 0.0 {
+        return None;
+    }
+    let scale = (cw / iw).min(ch / ih);
+    let (dw, dh) = (iw * scale, ih * scale);
+    let (ox, oy) = ((cw - dw) / 2.0, (ch - dh) / 2.0);
+    let px = f32::from(x - bounds.origin.x) - ox;
+    let py = f32::from(y - bounds.origin.y) - oy;
+    if px < 0.0 || py < 0.0 || px >= dw || py >= dh {
+        return None;
+    }
+    let dx = (px / scale).floor() as u32;
+    let dy = (py / scale).floor() as u32;
+    Some((dx.min(iw as u32 - 1), dy.min(ih as u32 - 1)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_point_in_the_margin_is_not_a_tap_on_the_device() {
+        let bounds = Bounds::new(
+            gpui::point(px(0.0), px(0.0)),
+            gpui::size(px(200.0), px(200.0)),
+        );
+        // A 100x200 picture is centred with 50px bars on each side.
+        assert_eq!(device_point(Some(bounds), (100.0, 200.0), px(100.0), px(100.0)), Some((50, 100)));
+        assert_eq!(device_point(Some(bounds), (100.0, 200.0), px(10.0), px(100.0)), None);
+        assert_eq!(device_point(Some(bounds), (100.0, 200.0), px(190.0), px(100.0)), None);
+        assert_eq!(device_point(None, (100.0, 200.0), px(100.0), px(100.0)), None);
+    }
 
     #[test]
     fn a_png_becomes_a_picture_and_junk_is_refused() {

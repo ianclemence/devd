@@ -272,8 +272,9 @@ navigate the interface.
 phones and emulators `toolchain.devices` can see and shows the chosen one's screen,
 refreshing while the pane is open. The picture is the `device.screenshot`
 capability: a person-only read that runs a fixed `adb` command, stores one PNG and
-returns its path. It is a view, not a remote control; taps and keys are not sent to
-the device.
+returns its path. Pressing the picture sends one `device.tap` at the point under
+the pointer, mapped through the letterboxed image. It is a view and a tap, not a
+remote keyboard: no text or key events are sent to the device.
 
 ## Choosing a folder
 
