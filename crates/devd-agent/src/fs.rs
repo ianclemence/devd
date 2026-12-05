@@ -1028,4 +1028,69 @@ fn c() { 3(); }
         assert!(read_exact(&c, proj.to_str().unwrap()).is_err(), "a folder is not a file");
         assert!(format!("{}", read_exact(&c, proj.join("latin1.txt").to_str().unwrap()).unwrap_err()).contains("not valid UTF-8"));
     }
+
+    #[test]
+    fn no_generated_path_escapes_the_configured_roots() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(d.path().join("www/proj")).unwrap();
+        // A person may work in any directory that is not a system one; the
+        // root fence is what confines an agent, so the property is about agents.
+        let c = ctx(d.path(), Actor::agent("t"));
+        // `authorize` returns a normalised path, and on Windows that resolves an
+        // 8.3 name such as `RUNNER~1` to its long form. Compare like with like.
+        let root = authz::normalise(d.path());
+        const PARTS: &[&str] = &[
+            "src", "main.rs", "..", ".", "www", "proj", "home", "uploads", ".git", "state.db",
+            "a b", "%2e%2e", "C:", "...", "con",
+        ];
+        let mut x: u64 = 0x1234_5678_9abc_def1;
+        let mut next = move || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x
+        };
+        for _ in 0..2_000 {
+            let count = 1 + (next() % 4) as usize;
+            let sep = if next() % 2 == 0 { "\\" } else { "/" };
+            let body = (0..count)
+                .map(|_| PARTS[(next() % PARTS.len() as u64) as usize])
+                .collect::<Vec<_>>()
+                .join(sep);
+            let path = match next() % 3 {
+                0 => body.clone(),
+                1 => format!("{}\\{}", d.path().display(), body),
+                _ => format!("/{body}"),
+            };
+            let raw = Path::new(&path);
+            let has_parent = raw
+                .components()
+                .any(|part| matches!(part, Component::ParentDir));
+            let result = authorize(&c, &path, false);
+            if let Ok(allowed) = &result {
+                assert!(allowed.is_absolute(), "{path} became relative");
+                assert!(
+                    !allowed
+                        .components()
+                        .any(|part| matches!(part, Component::ParentDir)),
+                    "{path} kept a parent directory"
+                );
+                assert!(
+                    allowed.starts_with(&root),
+                    "{path} was allowed outside the roots as {}",
+                    allowed.display()
+                );
+            }
+            if has_parent {
+                assert!(
+                    result.is_err(),
+                    "{path} contains .. but was allowed as {}",
+                    result.unwrap().display()
+                );
+            }
+            if !raw.is_absolute() {
+                assert!(result.is_err(), "relative {path} was allowed");
+            }
+        }
+    }
 }

@@ -10,6 +10,27 @@ may change capability identifiers where the design was wrong.
 
 ---
 
+## [0.45.17] - 2026-12-06 - The shell's rule, the path fence, and one parse per README
+
+### Changed
+
+- **A Markdown preview is parsed once per source.** The Files viewer keeps the last parse — a README, or a
+  document preview's text — in the project state; a scroll or a sync repaint reuses it. Measured on a
+  4,000-section README in a debug build: 20 fresh parses took **2.11 s**, 20 cached parses took **467 µs**,
+  a **4,515×** difference for work that was repeated on every repaint.
+
+### Tests
+
+- Property: the `cmd.exe` quoting decision covers exactly the arguments cmd would otherwise change (one of
+  `^&|<>()`, and none of `"`, `%`, `!`); 3,000 generated arguments. The `composer require ^4.0` bug is the
+  example case.
+- Property: 2,000 generated path strings — every path an agent is allowed to open is absolute, keeps no
+  `..`, and stays under the configured roots; a relative path or any `..` is refused. (A person is
+  deliberately allowed any directory that is not a system one; the fence being tested is the agent one.)
+- Deterministic: the same Markdown source parses once, a changed source parses again.
+
+---
+
 ## [0.45.16] - 2026-12-06 - A document preview is read once per file version
 
 ### Changed

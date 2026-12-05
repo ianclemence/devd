@@ -211,6 +211,19 @@ fn child_path(extra: &[PathBuf]) -> Option<std::ffi::OsString> {
     std::env::join_paths(dirs).ok()
 }
 
+/// Whether an argument needs its own quotes when it reaches a `.bat`/`.cmd`
+/// script through `cmd.exe`.
+///
+/// `composer require ^4.0` would otherwise reach Composer as `4.0`, an exact
+/// version, because `^` is cmd's escape. An argument holding a quote, `%` or
+/// `!` is not quoted: cmd would still expand or terminate it, and a pair of
+/// quotes around it would only hide that. It is left as it is and fails
+/// visibly instead of being silently changed.
+#[cfg(any(windows, test))]
+fn cmd_quotes(arg: &str) -> bool {
+    arg.chars().any(|c| "^&|<>()".contains(c)) && !arg.contains(['"', '%', '!'])
+}
+
 /// Add arguments to a command. When the program is a `.cmd`/`.bat` script run through
 /// `cmd.exe`, an argument holding one of cmd's metacharacters is quoted: `composer ... ^4.0`
 /// would otherwise reach Composer as `4.0`, an exact version, because `^` is cmd's escape.
@@ -219,10 +232,7 @@ fn push_args(cmd: &mut Command, through_cmd: bool, args: &[String]) {
     {
         use std::os::windows::process::CommandExt;
         for a in args {
-            if through_cmd
-                && a.chars().any(|c| "^&|<>()".contains(c))
-                && !a.contains(['"', '%', '!'])
-            {
+            if through_cmd && cmd_quotes(a) {
                 cmd.raw_arg(format!("\"{a}\""));
             } else {
                 cmd.arg(a);
@@ -502,6 +512,52 @@ mod tests {
         let e =
             resolve_program("definitely-not-a-real-program-xyz", Path::new("."), &[]).unwrap_err();
         assert_eq!(e.code(), "not_found");
+    }
+
+    #[test]
+    fn only_an_argument_cmd_could_change_is_quoted() {
+        // The bug: `composer require ^4.0` reached Composer as `4.0`.
+        assert!(cmd_quotes("^4.0"));
+        assert!(!cmd_quotes("4.0"));
+        assert!(cmd_quotes("a&b"));
+        assert!(cmd_quotes("a|b"));
+        assert!(cmd_quotes("a>b"));
+        assert!(cmd_quotes("(x)"));
+        // Quoting cannot protect these; they are not marked as if it could.
+        assert!(!cmd_quotes("a\"b^"));
+        assert!(!cmd_quotes("%PATH%^"));
+        assert!(!cmd_quotes("bang!^"));
+
+        // Every generated argument falls into exactly the class its characters
+        // imply, so a future change to the set cannot silently widen the rule.
+        let mut x: u64 = 0x9e37_79b9_7f4a_7c15;
+        const ALPHABET: &[u8] = b"aZ09 .\\/^&|<>()\"%!-='";
+        for _ in 0..3_000 {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            let len = (x % 12) as usize;
+            let mut arg = String::new();
+            for _ in 0..len {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                arg.push(ALPHABET[(x % ALPHABET.len() as u64) as usize] as char);
+            }
+            let metachar = arg.chars().any(|c| "^&|<>()".contains(c));
+            let unsafe_char = arg.contains(['"', '%', '!']);
+            assert_eq!(
+                cmd_quotes(&arg),
+                metachar && !unsafe_char,
+                "the decision changed for {arg:?}"
+            );
+            if cmd_quotes(&arg) {
+                assert!(metachar, "{arg:?} is quoted with no metacharacter");
+                assert!(!unsafe_char, "{arg:?} is quoted but quoting cannot protect it");
+            }
+            // An argument needing no quoting is passed through unchanged.
+            assert!(!cmd_quotes(&arg) || arg.contains(['^', '&', '|', '<', '>', '(', ')']));
+        }
     }
 }
 
