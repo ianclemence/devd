@@ -37,6 +37,39 @@ fn stacks(ctx: &Ctx) -> StackRegistry {
     StackRegistry::with_extensions(&ctx.paths.root().join("stacks"))
 }
 
+/// A text field's text as one argument the device shell receives literally.
+/// Spaces are `%s` because that is what `input text` understands, and a quote
+/// inside is closed, escaped and reopened so it cannot end the argument.
+fn device_text_arg(text: &str) -> Result<String> {
+    if text.is_empty() {
+        return Err(DevdError::invalid("there is no text to type"));
+    }
+    if text.chars().any(|c| c.is_control()) {
+        return Err(DevdError::invalid(
+            "device.text takes words, not newlines or control characters",
+        ));
+    }
+    Ok(format!("'{}'", text.replace(' ', "%s").replace('\'', "'\\''")))
+}
+
+/// The Android key event for a name a person would use.
+fn device_key_code(key: &str) -> Option<u32> {
+    match key.to_ascii_lowercase().as_str() {
+        "back" => Some(4),
+        "home" => Some(3),
+        "enter" => Some(66),
+        "tab" => Some(61),
+        "delete" | "backspace" => Some(67),
+        "escape" => Some(111),
+        "up" => Some(19),
+        "down" => Some(20),
+        "left" => Some(21),
+        "right" => Some(22),
+        "space" => Some(62),
+        _ => None,
+    }
+}
+
 /// A screenshot's file name: only characters a file may hold, and the serial
 /// kept short enough that two devices still make two files.
 fn device_shot_name(serial: &str) -> String {
@@ -223,6 +256,22 @@ struct DeviceTap {
     x: u32,
     /// Y in the device's own pixels.
     y: u32,
+}
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+struct DeviceText {
+    /// Serial from `toolchain.devices`.
+    serial: String,
+    /// What to type. Newlines and control characters are refused.
+    text: String,
+}
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+struct DeviceKey {
+    /// Serial from `toolchain.devices`.
+    serial: String,
+    /// One of `back`, `home`, `enter`, `tab`, `delete`, `escape`, `up`, `down`, `left`, `right`, `space`.
+    key: String,
 }
 
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
@@ -1654,6 +1703,112 @@ pub fn register(reg: &mut Registry) -> Result<()> {
         },
     )?;
 
+    reg.define::<DeviceText>("device.text", "Type on an Android device")
+    .description("Types a word or sentence on the focused field of an Android device through adb. Spaces become %s, and newlines or control characters are refused. This is a person's input to their own device, so only a person can call it; an agent cannot type on a device screen.")
+    .tier(Tier::Exec)
+    .effect(Effect::Process)
+    .human_only()
+    .dry_run()
+    .idempotent()
+    .handlers(
+        |_, a| read_plan("device.text", format!("type {} character(s) on {}", a.text.chars().count(), a.serial)),
+        |ctx, a| {
+            let r = stacks(ctx);
+            let adb = r.tool("adb").map(|t| t.probe(&toolchain::managed_dirs(ctx)));
+            if !adb.as_ref().map(|a| a.installed).unwrap_or(false) {
+                return Err(DevdError::conflict("adb is not installed; install it with toolchain.install { tool: \"adb\" }"));
+            }
+            let arg = device_text_arg(&a.text)?;
+            let res = exec::run_streaming(
+                &exec::RunSpec {
+                    argv: vec![
+                        "adb".into(),
+                        "-s".into(),
+                        a.serial.clone(),
+                        "shell".into(),
+                        "input".into(),
+                        "text".into(),
+                        arg,
+                    ],
+                    cwd: std::env::temp_dir(),
+                    env: vec![],
+                    extra_path: toolchain::managed_dirs(ctx),
+                    timeout: Some(std::time::Duration::from_secs(20)),
+                },
+                &AtomicBool::new(false),
+                None,
+                &mut |_| {},
+            )?;
+            if !res.ok {
+                return Err(DevdError::invalid(format!(
+                    "adb could not type on {}: {}",
+                    a.serial,
+                    res.tail.last().cloned().unwrap_or_else(|| "no output".into())
+                )));
+            }
+            Ok(Outcome::with_data(
+                format!("typed {} character(s)", a.text.chars().count()),
+                json!({"serial": a.serial, "characters": a.text.chars().count()}),
+            ))
+        },
+    )?;
+
+    reg.define::<DeviceKey>("device.key", "Press a key on an Android device")
+    .description("Presses one named key (back, home, enter, tab, delete, escape, up, down, left, right, space) on an Android device through adb. This is a person's input to their own device, so only a person can call it; an agent cannot press keys on a device screen.")
+    .tier(Tier::Exec)
+    .effect(Effect::Process)
+    .human_only()
+    .dry_run()
+    .idempotent()
+    .handlers(
+        |_, a| read_plan("device.key", format!("press {} on {}", a.key, a.serial)),
+        |ctx, a| {
+            let r = stacks(ctx);
+            let adb = r.tool("adb").map(|t| t.probe(&toolchain::managed_dirs(ctx)));
+            if !adb.as_ref().map(|a| a.installed).unwrap_or(false) {
+                return Err(DevdError::conflict("adb is not installed; install it with toolchain.install { tool: \"adb\" }"));
+            }
+            let code = device_key_code(&a.key).ok_or_else(|| {
+                DevdError::invalid(format!(
+                    "`{}` is not a key device.key sends; use back, home, enter, tab, delete, escape, up, down, left, right or space",
+                    a.key
+                ))
+            })?;
+            let res = exec::run_streaming(
+                &exec::RunSpec {
+                    argv: vec![
+                        "adb".into(),
+                        "-s".into(),
+                        a.serial.clone(),
+                        "shell".into(),
+                        "input".into(),
+                        "keyevent".into(),
+                        code.to_string(),
+                    ],
+                    cwd: std::env::temp_dir(),
+                    env: vec![],
+                    extra_path: toolchain::managed_dirs(ctx),
+                    timeout: Some(std::time::Duration::from_secs(20)),
+                },
+                &AtomicBool::new(false),
+                None,
+                &mut |_| {},
+            )?;
+            if !res.ok {
+                return Err(DevdError::invalid(format!(
+                    "adb could not press {} on {}: {}",
+                    a.key,
+                    a.serial,
+                    res.tail.last().cloned().unwrap_or_else(|| "no output".into())
+                )));
+            }
+            Ok(Outcome::with_data(
+                format!("pressed {}", a.key),
+                json!({"serial": a.serial, "key": a.key, "code": code}),
+            ))
+        },
+    )?;
+
     reg.define::<NoArgs>("toolchain.eas_projects", "Expo projects linked to this machine")
     .description("The Expo projects this machine is signed in to, with the slug and the account that owns them. Needs the EAS CLI and an Expo account; if EAS is not signed in it says so rather than guessing.")
     .tier(Tier::Read)
@@ -2013,6 +2168,19 @@ mod verify_tests {
         ];
         let ids: Vec<String> = checks_of(&tasks, None).into_iter().map(|t| t.id).collect();
         assert_eq!(ids, vec!["lint", "build", "test"], "a server, a destructive task and one that cannot run are not checks; test and tests are one");
+    }
+
+    #[test]
+    fn device_text_is_one_quoted_argument_and_keys_are_named_codes() {
+        assert_eq!(device_text_arg("hello world").unwrap(), "'hello%sworld'");
+        // A quote cannot close the argument.
+        assert_eq!(device_text_arg("it's").unwrap(), "'it'\\''s'");
+        assert!(device_text_arg("").is_err());
+        assert!(device_text_arg("two\nlines").is_err());
+        assert_eq!(device_key_code("back"), Some(4));
+        assert_eq!(device_key_code("ENTER"), Some(66));
+        assert_eq!(device_key_code("backspace"), Some(67));
+        assert_eq!(device_key_code("volume"), None);
     }
 
     #[test]

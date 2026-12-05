@@ -10,6 +10,25 @@ may change capability identifiers where the design was wrong.
 
 ---
 
+## [0.45.10] - 2026-12-05 - Type on the device
+
+### Added
+
+- **The Device pane takes keys.** With the picture focused, typing sends `device.text`; Enter, Tab,
+  Backspace, Escape, the arrows and Home send `device.key`; Ctrl+V sends the clipboard as text.
+  Margins and the rest of the window are untouched.
+- **`device.text` and `device.key`** run fixed `adb shell input` commands. Text is one shell-quoted
+  argument with spaces as `%s`; newlines and control characters are refused. Keys are a named
+  whitelist mapped to Android key codes. Both are person-only.
+
+### Tests
+
+- A quoted text argument keeps `'` inside the text, spaces become `%s`, and control characters are
+  refused.
+- Key names map to their Android codes and an unknown name is refused.
+
+---
+
 ## [0.45.9] - 2026-12-05 - Touch the device
 
 ### Added
