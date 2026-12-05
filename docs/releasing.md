@@ -24,49 +24,34 @@ A build that cannot be run is not a release artifact.
 
 ## Version
 
-The version lives in `Cargo.toml`, and every crate inherits it. The desktop
-manifest, `crates/devd-desktop/tauri.conf.json`, carries the same value because
-the window's file version comes from it; a test fails if the two disagree. Bump
-both, add the version's section to `CHANGELOG.md`, then build. That section is
-also the release body.
+The version lives in `Cargo.toml`, and every crate inherits it; `devd-app`
+reports it from there. The historical Tauri manifest,
+`crates/devd-desktop/tauri.conf.json`, carries the same value, and a test fails if
+the two disagree. Bump both, add the version's section to `CHANGELOG.md`, then
+build. That section is also the release body.
 
 ## Windows
 
-```powershell
-.\scripts\release-windows.ps1            # tests, build, smoke test, checksum
-.\scripts\release-windows.ps1 -SkipTests # when the suite has just been run
-```
-
-Output:
+The release workflow is the supported path. It runs the workspace tests, builds
+`devd` and `devd-app` for `x86_64-pc-windows-gnu`, runs what it built, and
+packages them:
 
 ```text
-dist/devd-v<version>-x86_64-pc-windows-gnu.exe
-dist/devd-desktop-v<version>-x86_64-pc-windows-gnu.exe
-dist/devd-desktop-v<version>-x86_64-pc-windows-gnu.zip
-dist/SHA256SUMS.txt
+devd-<version>-windows-x64-setup.exe   per-user installer (NSIS 3)
+devd-<version>-windows-x64.zip         portable: devd.exe, devd-app.exe, LICENSE, README
+devd-v<version>-x86_64-pc-windows-gnu.exe           updater asset (CLI)
+devd-desktop-v<version>-x86_64-pc-windows-gnu.exe   updater asset (window)
 ```
 
-`devd-desktop.exe` is the native Tauri shell and contains its own backend; it
-does not need the CLI binary at run time. It does need `WebView2Loader.dll` in
-the same directory, which is why the zip carries both. Building it needs the
-WebView2 headers used by Tauri, which the Rust crates provide, and a C compiler
-for SQLite.
-
-The installer is a second artifact:
-
-```powershell
-.\scripts\release-installer.ps1
-```
-
-It rebuilds both release binaries, then compiles `installer/devd.nsi` into
-`dist/devd-setup-<version>.exe` and rewrites the checksum file. The installer
-places `devd.exe`, `devd-desktop.exe`, the launcher, shortcuts and the
-uninstaller under `%LOCALAPPDATA%\Programs\devd`. NSIS 3 is required; pass
-`-Nsis <path to makensis.exe>` when it is not at the default location.
+`scripts/release-windows.ps1` and `scripts/release-installer.ps1` are the older
+local scripts for the previous Tauri window; they are kept for the historical
+`devd-desktop` binary, not for the released `devd-app`. The installer itself is
+`installer/devd-app.nsi`; it places `devd.exe`, `devd-app.exe`, the launcher,
+shortcuts and the uninstaller under `%LOCALAPPDATA%\Programs\devd`.
 
 The installer must be exercised, not just built: install it, let the finish page
 run `devd setup`, check the Start Menu shortcut opens the native window, exercise
-Agents, Processes, Shared and a site's Preview tab, then uninstall it. The
+Assistant, Projects, Services and a site's Preview tab, then uninstall it. The
 per-user install and its uninstaller are both reversible without administrator
 rights.
 

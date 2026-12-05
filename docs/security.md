@@ -447,23 +447,26 @@ programs it names. Approval is a decision, not a sandbox.
 
 ## The desktop shell
 
-The Tauri window is not a privileged surface. It starts the same loopback server
-and loads the same HTML. No Tauri commands are registered, no shell/filesystem
-plugin is installed, and the capability file lists only the `main` window with
-`core:default`. The loopback origin is remote from Tauri's perspective and is not
-listed under `remote`, so a page loaded there has no IPC surface even if a command
-is added later.
+The released native window (`devd-app`) is not a privileged surface. It holds no
+capability code a browser or an agent lacks: every action is an HTTP call to the
+same loopback server with the same bearer token, tier rules, approval queue and
+audit record. There is no webview beside the state and no IPC bridge to abuse —
+the screen is drawn by the same Rust process that holds the window, and the data
+it draws came through the API.
 
-Top-level navigation outside `http://127.0.0.1:<port>` is refused and handed to
-the operating system browser. The Preview iframe remains sandboxed in the page, so
-a previewed website cannot navigate the shell and cannot reach IPC. The bearer
-token is still injected into the HTML over loopback and never written to disk or
-placed on a command line.
+The Browser pane runs a separate browser process and drives it over its own
+debugging protocol; a previewed website cannot navigate the window or reach its
+memory. The HTML client keeps its sandboxed iframe preview. The session token is
+held in memory, used for loopback calls, and never written to disk or placed on a
+command line.
 
 ## The folder picker
 
 Choosing a folder is the one thing a browser page cannot do for itself, so the
-shell supplies it. The shape of that exception is deliberate:
+Tauri shell supplies a native dialog. The released native window uses its own
+folder browser instead, which lists directories through `fs.browse` and is subject
+to the same authorisation as any other read. Where a native dialog does exist, the
+shape of that exception is deliberate:
 
 * **It is not a capability.** An agent has no business opening a dialog on a
   person's screen, and a capability is something an agent may call.

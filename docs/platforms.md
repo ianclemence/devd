@@ -117,7 +117,7 @@ This is a record of what was actually executed, not of what is expected to work.
 | Pointing the operating system at it (`dns.enable`) | commands generated and unit-tested; **never run** (needs administrator rights and port 53) | **not run** | **not run** |
 | HTTP/2 in the generated nginx and Apache configuration | the `http2 on;` form (nginx 1.25.1 and later) accepted by a real nginx 1.30.6 and negotiated `h2` over TLS; the older `listen ... http2` form and Apache are unit-tested only | same code; **not run** | same code; **not run** |
 | Self-update: signature, checksum and replacement against a local server | yes | yes (unit tests, CI) | yes (unit tests, CI) |
-| The window: argument forms, focus and announcements checked in a real browser | yes | n/a | n/a |
+| The native window: routes, keyboard focus and announcements | yes (Windows) | **not run** | **not run** |
 
 Linux and macOS support is written, compiled and unit-tested in CI, and the code
 paths that need a real machine (a package manager, a user service manager, a
@@ -127,9 +127,10 @@ thing to do, then `devd doctor`.
 
 ## Not done
 
-* **Linux and macOS installers.** There is a per-user Linux install script that
-  has never been run on Linux, and no macOS package. The Windows installer is
-  separate and is exercised on every release.
+* **Linux and macOS installers run by hand.** CI builds a `.deb`/`.tar.gz` and
+  the macOS `.dmg` packages, but nobody has installed and exercised them on a
+  real machine in this repository's history. The Windows installer is exercised
+  on every release.
 * **Several PHP versions at once** from one package manager.
 * **Code signing.** Neither the installer nor the programs carry an Authenticode
   or Apple signature, so Windows SmartScreen and macOS Gatekeeper warn once. The

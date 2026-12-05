@@ -183,13 +183,13 @@ devd doctor
 devd audit -n 20
 ```
 
-The graphical surface is one application, not a website: the released
-`devd-desktop` window starts the same loopback server in-process and loads the
-same HTML, CSS and JavaScript. `devd ui` opens the same interface through an
-installed browser for development and for systems without WebView2; `devd serve`
-exposes the API without a window for scripts and tests. The server binds
-`127.0.0.1` only and requires a per-process bearer token. There is no second
-graphical toolkit to keep in step. See [`desktop.md`](desktop.md).
+The graphical surface is one application, not a second rulebook: the released
+`devd-app` window is a native GPUI view of the same capability registry, talking
+to the same loopback server with the same per-process bearer token. `devd ui`
+serves the HTML client through an installed browser for development and for
+machines without a usable GPU; `devd serve` exposes the API without a window for
+scripts and tests. The server binds `127.0.0.1` only. See
+[`desktop.md`](desktop.md).
 
 ## Agents
 

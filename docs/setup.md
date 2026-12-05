@@ -25,7 +25,7 @@ command to run by hand.
 | MariaDB | the local database devd offers | `service.install` |
 | The PHP listener | runs PHP for your sites | `service.install` |
 | A model provider and its key | the built-in assistant and the agent team need a model | the Models page |
-| The WebView2 runtime | the native window is drawn by it; the command line does not need it | a download, with the exact command shown |
+| A graphics driver | the native window draws on the GPU (Direct3D 11, Metal or Vulkan); the command line does not need it | the operating system's driver, not installed by devd |
 
 Nothing on this list is installed by the capability itself. It is a read-only
 capability: it reports. Every fix is an ordinary capability call, so it goes
@@ -33,11 +33,11 @@ through the permission model like anything else that changes the machine.
 
 ## Where it is asked for
 
-**At install time.** The Windows installer checks for the WebView2 runtime
-before it finishes, because without it the devd window cannot open at all. It
-asks first, and installs it only if the answer is yes. Everything else is
-installed by `devd setup`, which the installer offers to run from its finish
-page.
+**At install time.** The installer copies `devd` and `devd-app` and offers to run
+`devd setup` from its finish page. The window needs a working graphics driver
+(Direct3D 11 on Windows, Metal on macOS, Vulkan on Linux); that comes from the
+operating system and its vendor, not from devd. Everything else is installed by
+`devd setup`.
 
 **In the command line.** `devd setup` prints the whole list before it changes
 anything, saying which items this run will install and which need you:

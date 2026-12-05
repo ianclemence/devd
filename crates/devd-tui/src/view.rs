@@ -502,7 +502,7 @@ fn body_rows(state: &State) -> (String, Vec<Line<'static>>) {
                         ("applied", ok())
                     };
                     Line::from(vec![
-                        Span::styled(truncate(&a.at, 10), quiet()),
+                        Span::styled(head(&a.at, 10), quiet()),
                         Span::raw("  "),
                         Span::styled(format!("{:<12}", truncate(&a.actor, 12)), body_text()),
                         Span::styled(format!("{:<20}", truncate(&a.capability, 20)), data()),
@@ -853,7 +853,7 @@ fn detail(state: &State) -> (String, Vec<Line<'static>>) {
                 field(&mut lines, "hash", c.hash.clone());
                 field(&mut lines, "short", c.short.clone());
                 field(&mut lines, "author", c.author.clone());
-                field(&mut lines, "time", c.timestamp.to_string());
+                field(&mut lines, "unix time", c.timestamp.to_string());
                 note(&mut lines, "Enter shows the full commit");
                 format!("Commit · {}", c.short)
             }
@@ -1657,6 +1657,14 @@ fn truncate(text: &str, width: usize) -> String {
     format!("{kept}…")
 }
 
+/// Clip to `width` characters without an ellipsis.
+///
+/// For fixed-width facts such as an ISO date, where the last character is not
+/// the interesting part and an ellipsis would only take the place of a digit.
+fn head(text: &str, width: usize) -> String {
+    sanitise(text).chars().take(width).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2062,6 +2070,14 @@ mod tests {
             first <= 12 && 12 < first + 10,
             "the cursor fell outside the window: first={first}"
         );
+    }
+
+    #[test]
+    fn head_clips_a_fixed_width_fact_without_hiding_its_last_digit() {
+        assert_eq!(head("2026-12-05T07:31:18Z", 10), "2026-12-05");
+        assert_eq!(head("abc", 5), "abc");
+        // Characters, not bytes: a three-character word is not cut inside one.
+        assert_eq!(head("日本語です", 3), "日本語");
     }
 
     #[test]

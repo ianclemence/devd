@@ -12,6 +12,7 @@
 //! events arrive, so a change the assistant makes appears here without a refresh.
 
 use std::collections::HashSet;
+use std::io::Read;
 
 use devd_app_core::nav::Route;
 use devd_app_core::project::{Group, ProjectTab};
@@ -1236,6 +1237,86 @@ fn is_markdown(rel: &str) -> bool {
     lower.ends_with(".md") || lower.ends_with(".markdown") || lower.ends_with(".mdx")
 }
 
+/// The picture extensions the window may draw. `image_bytes` checks the header
+/// before drawing, so a file merely named `.png` is read as text instead.
+fn is_image(rel: &str) -> bool {
+    let lower = rel.to_lowercase();
+    [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff", ".svg"]
+        .iter()
+        .any(|extension| lower.ends_with(extension))
+}
+
+/// Whether the bytes are the format the name claims. A text file saved as
+/// `notes.png` falls through to the text view instead of drawing an empty frame.
+fn image_bytes(abs: &str, rel: &str) -> bool {
+    let lower = rel.to_lowercase();
+    let Ok(bytes) = std::fs::File::open(abs).and_then(|file| {
+        let mut head = Vec::with_capacity(1024);
+        file.take(1024).read_to_end(&mut head).map(|_| head)
+    }) else {
+        return false;
+    };
+    let bytes = bytes.as_slice();
+    if lower.ends_with(".png") {
+        bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+    } else if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
+        bytes.starts_with(&[0xff, 0xd8, 0xff])
+    } else if lower.ends_with(".gif") {
+        bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a")
+    } else if lower.ends_with(".webp") {
+        bytes.len() >= 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP"
+    } else if lower.ends_with(".bmp") {
+        bytes.starts_with(b"BM")
+    } else if lower.ends_with(".tif") || lower.ends_with(".tiff") {
+        bytes.starts_with(b"II*\0") || bytes.starts_with(b"MM\0*")
+    } else if lower.ends_with(".svg") {
+        let text = String::from_utf8_lossy(bytes).to_ascii_lowercase();
+        text.trim_start().starts_with("<svg") || text.contains("<svg")
+    } else {
+        false
+    }
+}
+
+/// A picture as the window draws it, with the facts a person needs to trust it:
+/// the path and the size on disk. The bytes are read by GPUI's loader, never by
+/// the text reader, so a photograph is not reported as a file that "is not
+/// valid UTF-8".
+fn image_view(dir: &str, rel: &str, cx: &mut Context<Shell>) -> Div {
+    let t = theme(cx).clone();
+    let abs = join(dir, rel);
+    let bytes = std::fs::metadata(&abs).map(|m| m.len()).unwrap_or(0);
+    let size_word = if bytes >= 1024 * 1024 {
+        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+    } else if bytes >= 1024 {
+        format!("{:.1} KB", bytes as f64 / 1024.0)
+    } else {
+        format!("{bytes} B")
+    };
+    div()
+        .id("file.image")
+        .flex_1()
+        .min_h_0()
+        .p(px(16.0))
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(px(10.0))
+        .bg(t.code)
+        .child(
+            gpui::img(std::path::PathBuf::from(&abs))
+                .object_fit(gpui::ObjectFit::Contain)
+                .w_full()
+                .h(px(520.0)),
+        )
+        .child(
+            div()
+                .text_size(px(size::TEXT_XS))
+                .text_color(t.faint)
+                .child(format!("{rel} · {size_word}")),
+        )
+}
+
 /// The buttons every view of a file has: ask about it, rename it, delete it, copy its path, open it elsewhere.
 fn file_actions(dir: &str, rel: &str, cx: &mut Context<Shell>) -> Div {
     let t = theme(cx).clone();
@@ -1303,18 +1384,6 @@ fn file_view(dir: &str, rel: &str, view: &ProjectView, cx: &mut Context<Shell>) 
     let lines = view.file_lines;
     let markdown = is_markdown(rel);
     let abs = join(dir, rel);
-    let snap = read_call(
-        cx,
-        &surface::files::read(
-            &abs,
-            None,
-            Some(if markdown && !view.source {
-                4000
-            } else {
-                lines
-            }),
-        ),
-    );
     let toggle = markdown.then(|| {
         Button::new(
             "file.source",
@@ -1326,7 +1395,10 @@ fn file_view(dir: &str, rel: &str, view: &ProjectView, cx: &mut Context<Shell>) 
             cx.notify();
         }))
     });
-    let edit = {
+    // A picture is not edited as text: the editor would show its bytes and a save
+    // would corrupt it. The file actions still offer Rename, Delete and the system
+    // viewer; a person who wants to edit an image uses an image editor.
+    let edit = (!is_image(rel)).then(|| {
         let key = rel.to_string();
         Button::new("file.edit", "Edit")
             .icon("file")
@@ -1336,7 +1408,7 @@ fn file_view(dir: &str, rel: &str, view: &ProjectView, cx: &mut Context<Shell>) 
                 this.project_ui.edit_request = Some(key.clone());
                 cx.notify();
             }))
-    };
+    });
     let head = div()
         .px(px(14.0))
         .h(px(44.0))
@@ -1355,7 +1427,7 @@ fn file_view(dir: &str, rel: &str, view: &ProjectView, cx: &mut Context<Shell>) 
                 .child(ui::Clip::tail(rel.to_string())),
         )
         .children(toggle)
-        .child(edit)
+        .children(edit)
         .child(file_actions(dir, rel, cx));
     let head = match &view.edit_error {
         Some(why) => div()
@@ -1363,6 +1435,24 @@ fn file_view(dir: &str, rel: &str, view: &ProjectView, cx: &mut Context<Shell>) 
             .child(div().px(px(14.0)).pt(px(10.0)).child(ui::Banner::new(Tone::Warn).text(why.clone()).render(cx))),
         None => div().child(head),
     };
+    // A picture is drawn from its bytes, not read as text. The text reader is not
+    // asked at all: it would either refuse a valid photograph or spend a page of
+    // the transcript on binary noise.
+    if is_image(rel) && image_bytes(&abs, rel) {
+        return div().child(head).child(image_view(dir, rel, cx));
+    }
+    let snap = read_call(
+        cx,
+        &surface::files::read(
+            &abs,
+            None,
+            Some(if markdown && !view.source {
+                4000
+            } else {
+                lines
+            }),
+        ),
+    );
     if snap.is_first_load() {
         return div()
             .child(head)
@@ -3025,5 +3115,52 @@ mod tests {
             None
         );
         assert_eq!(ui.looking_at(&Route::Home), (None, None, None));
+    }
+
+    #[test]
+    fn a_picture_is_checked_by_its_bytes_not_only_its_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |name: &str, bytes: &[u8]| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, bytes).unwrap();
+            let shown = path.to_string_lossy().to_string();
+            (shown, name.to_string())
+        };
+        let (png, name) = write("a.png", b"\x89PNG\r\n\x1a\nrest");
+        assert!(image_bytes(&png, &name));
+        let (jpg, name) = write("b.jpg", &[0xff, 0xd8, 0xff, 0xe0]);
+        assert!(image_bytes(&jpg, &name));
+        let (gif, name) = write("c.gif", b"GIF89a...");
+        assert!(image_bytes(&gif, &name));
+        let (webp, name) = write("d.webp", b"RIFF\0\0\0\0WEBP");
+        assert!(image_bytes(&webp, &name));
+        let (svg, name) = write("e.svg", b"<?xml version=\"1.0\"?><svg></svg>");
+        assert!(image_bytes(&svg, &name));
+        // The name promises a picture; the bytes are a text file. It is read as text.
+        let (fake, name) = write("notes.png", b"hello, this is not a png");
+        assert!(!image_bytes(&fake, &name));
+        let (missing, name) = (dir.path().join("gone.jpg").to_string_lossy().to_string(), "gone.jpg".to_string());
+        assert!(!image_bytes(&missing, &name));
+    }
+
+    #[test]
+    fn pictures_are_read_as_pictures_and_text_is_not() {
+        for picture in [
+            "a.png", "b.JPG", "c.jpeg", "d.gif", "e.webp", "f.bmp", "g.tif", "h.tiff", "i.svg",
+            "assets/logo.PNG",
+        ] {
+            assert!(is_image(picture), "{picture} is a picture");
+        }
+        for text in [
+            "main.rs",
+            "README.md",
+            "package.json",
+            "photo.png.txt",
+            "notes.md",
+            "archive.png.zip",
+            "image",
+        ] {
+            assert!(!is_image(text), "{text} is not a picture");
+        }
     }
 }
