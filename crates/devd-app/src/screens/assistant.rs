@@ -86,6 +86,7 @@ pub type ParseCache = HashMap<(i64, usize), Rc<Vec<Block>>>;
 
 /// Fold a conversation's events into the items a person reads. `running` says the newest turn is still
 /// being written: its model, tokens and cost are not shown until the turn is done.
+#[cfg(test)]
 pub fn fold(events: &[Value], pending: &[&str], running: bool) -> Vec<Item> {
     fold_with(events, pending, running, &mut ParseCache::new())
 }
