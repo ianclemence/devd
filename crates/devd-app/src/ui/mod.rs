@@ -7,6 +7,7 @@
 
 pub mod clip;
 pub mod diff;
+pub mod documents;
 pub mod dither;
 pub mod soft;
 pub mod favicon;
