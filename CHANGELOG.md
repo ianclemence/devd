@@ -10,6 +10,26 @@ may change capability identifiers where the design was wrong.
 
 ---
 
+## [0.45.7] - 2026-12-05 - The words inside the document
+
+### Added
+
+- **Word, OpenDocument, PowerPoint, Excel and EPUB files open as their text.** These are zips of XML
+  or XHTML; the Files tab reads the paragraphs, headings, slide text, shared strings or book
+  chapters and draws them with the Markdown component, with a line saying what kind of document it
+  is. Scripts and styles are left out, entities are decoded, and a long document says its preview was
+  shortened and offers the system viewer for the rest. PDF stays a binary file: there is no PDF layout
+  engine in the window, and pretending otherwise would draw a worse page.
+- A corrupt or partial archive falls back to the binary view instead of failing the screen.
+
+### Tests
+
+- A generated `.docx`, `.epub`, `.pptx` and `.xlsx` are read for their real text; a script in an EPUB
+  chapter does not reach the preview; a file that is not a zip is refused; a long document is capped
+  on a character boundary.
+
+---
+
 ## [0.45.6] - 2026-12-05 - A picture, an archive, and the way back
 
 ### Added
