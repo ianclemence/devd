@@ -8,8 +8,9 @@ use std::ops::Range;
 
 use devd_app_core::markdown::{Align, Block, Inline, Item, WidgetKind, spans};
 use gpui::{
-    App, Div, ElementId, FontStyle, FontWeight, HighlightStyle, Hsla, InteractiveText, MouseButton,
-    SharedString, StrikethroughStyle, StyledText, UnderlineStyle, canvas, div, prelude::*, px,
+    App, Bounds, Div, ElementId, FontStyle, FontWeight, HighlightStyle, Hsla, InteractiveText,
+    MouseButton, SharedString, StrikethroughStyle, StyledText, UnderlineStyle, canvas, div, fill,
+    prelude::*, px,
 };
 use serde_json::Value;
 
@@ -305,10 +306,16 @@ fn text(id: &str, inlines: &[Inline], cx: &App) -> impl IntoElement {
         .on_click(ranges.clone(), |_, _, _| {});
     // The marks go under the words, painted from the text's own layout so each one follows its
     // words where they fall, wraps with them, and is as wide as they are.
+    //
+    // The positions are read in the paint phase, not in prepare: this canvas is the first child
+    // of the row so its paint lands under the glyphs, which also means its prepare runs before
+    // the text element has been prepainted. Reading `position_for_index` there asked a layout
+    // with no bounds yet and panicked ("prepaint has not been performed"), taking the window
+    // down with it. By paint time every sibling has prepainted.
     let marks_layer = canvas(
-        move |_bounds, window, _cx| {
+        |_bounds, _window, _cx| {},
+        move |_bounds, (), window, _cx| {
             let line = mark_place.line_height();
-            let mut tiles = Vec::new();
             for (range, color) in &mark_colors {
                 let (Some(first), Some(last)) = (
                     mark_place.position_for_index(range.start),
@@ -316,26 +323,19 @@ fn text(id: &str, inlines: &[Inline], cx: &App) -> impl IntoElement {
                 ) else {
                     continue;
                 };
-                if !range.is_empty() {
-                    let mut el = div()
-                        .absolute()
-                        .rounded(px(size::RADIUS_S))
-                        .bg(*color)
-                        .into_any_element();
-                    el.prepaint_as_root(
-                        gpui::point(first.x - pad, first.y - px(2.0)),
-                        gpui::size(last.x + line * 0.6 + pad * 2.0 - first.x, line + px(2.0)).into(),
-                        window,
-                        _cx,
-                    );
-                    tiles.push(el);
+                if range.is_empty() {
+                    continue;
                 }
-            }
-            tiles
-        },
-        |_bounds, mut tiles, window, cx| {
-            for tile in tiles.iter_mut() {
-                tile.paint(window, cx);
+                window.paint_quad(
+                    fill(
+                        Bounds::new(
+                            gpui::point(first.x - pad, first.y - px(2.0)),
+                            gpui::size(last.x + line * 0.6 + pad * 2.0 - first.x, line + px(2.0)),
+                        ),
+                        *color,
+                    )
+                    .corner_radii(px(size::RADIUS_S)),
+                );
             }
         },
     )

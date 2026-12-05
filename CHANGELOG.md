@@ -10,6 +10,41 @@ may change capability identifiers where the design was wrong.
 
 ---
 
+## [0.45.5] - 2026-12-05 - A mark is drawn under the words
+
+### Fixed
+
+- **Opening a conversation no longer closes the window.** The mark that sits behind inline code, links,
+  file names and `devd://` chips was measured in the canvas's prepare phase, before the text element had
+  been prepainted. `TextLayout::position_for_index` then panicked with "prepaint has not been performed";
+  the panic could not unwind out of the list's prepaint, so the process aborted and the window vanished.
+  The tiles are now measured and painted in the paint phase, after the text is laid out, and still paint
+  underneath the glyphs. Reproduced on 0.45.4 with `devd-app /assistant/<id>` for a conversation whose
+  first message carries an attached folder and whose reply carries inline code; the same route opens on
+  0.45.5. A conversation with no marks (the empty Assistant, Home) was never affected.
+- **A picture in a project's Files tab is drawn as a picture.** PNG, JPEG, GIF, WebP, BMP, TIFF and SVG
+  files open as an image with its size, instead of being sent through the text reader and reported as a
+  file that cannot be read. The bytes are decoded by the window's own image loader; a file merely named
+  `.png` is not assumed to be one.
+
+### Changed
+
+- **A reply is parsed once, not on every step.** A conversation refolds when a new step is logged; the
+  fold parsed every earlier assistant message again, so a long reply cost O(n²) Markdown work over its
+  own steps. Parsed blocks are now kept by event id and reused. A unit test folds the same logged event
+  twice and requires the same `Rc` back.
+
+### Tests
+
+- Added property tests for the text ranges the window draws: every link a reply can produce is a UTF-8
+  character boundary inside the text, in order, and presentable without panic; Markdown parses any
+  generated document without panic and keeps its table and heading shape; tool descriptions and routes
+  are total over generated input. The suite uses a deterministic generator, so a failure repeats.
+- Added the conversation that closed 0.45.4 as a named case: the Windows folder `D:\devd\www\kindlebox`
+  in an attached-files line is one path, and the reply's three inline-code spans are three marks.
+
+---
+
 ## [0.45.4] - 2026-11-29 - Checking is a moment
 
 ### Fixed

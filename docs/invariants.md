@@ -1,0 +1,51 @@
+# Invariants
+
+An invariant is a statement that must hold for every value the program can
+produce, not only for the example in a bug report. This page names the ones the
+window and the harness rely on, how each is enforced, and how it is checked.
+"Property" means a generated-input test; "unit" means an example that pinned a
+specific past bug; "not machine-checked" is stated rather than implied.
+
+## Drawing
+
+| Invariant | Enforced by | Checked by |
+|---|---|---|
+| Every byte range drawn from a link, a file name or a `devd://` address is inside its string and on a UTF-8 character boundary. | `links::find` trims by `char_indices`; `ui/markdown` maps marks from those ranges. | Property: `every_link_range_is_a_character_boundary_inside_the_text` in `crates/devd-app-core/tests/properties.rs`, and `presented_chip_ranges_are_character_boundaries_in_the_drawn_text` in `crates/devd-app/src/ui/links.rs`. |
+| Ranges are in order and do not overlap. | `find` scans left to right and never rewinds; `present` skips a range that starts before the previous end. | Same property test. |
+| A text layout's positions are read only after that layout has been prepainted. | The mark canvas computes `position_for_index` in its **paint** closure; the text element is prepainted before any paint. | Reproduced and fixed in 0.45.5 (`crates/devd-app/src/ui/markdown.rs`); the route `/assistant/<id>` for the failing conversation is the regression case. |
+| A Markdown table's head, alignment and every row have the same number of cells. | `markdown::parse` only emits a table when `head.len() == align.len()` and resizes rows. | Property: `markdown_parsing_is_total_and_keeps_its_shape`. |
+| Parsing any generated Markdown never panics. | All slicing is by character count or by a checked prefix. | Same property test, 6,000 generated documents. |
+
+## Routing and state
+
+| Invariant | Enforced by | Checked by |
+|---|---|---|
+| `Route::path()` followed by `Route::parse()` returns the same address. | `path` encodes each selection and `parse` decodes it. | Property: `written_addresses_round_trip_through_the_router`; the window/server contract test (`crates/devd-server/tests/ui_contract.rs`) checks the screens' addresses. |
+| A conversation's events are deduplicated by id when a page is read twice. | `applyThread` and the log reader only append an event with `id > last_id`. | Unit tests in `crates/devd-app/src/screens/assistant.rs`; the browser client has the same rule. |
+| A conversation's parsed Markdown is parsed once per logged event, not once per refold. | `ParseCache` in `Transcript`; optimistic rows (`id == 0`) are not cached. | Unit: `assistant_text_is_parsed_once_across_refolds`. |
+
+## Agents and approvals
+
+| Invariant | Enforced by | Checked by |
+|---|---|---|
+| An agent cannot approve its own operation. | The approval service records the decider and refuses an agent actor for a decision. | Unit tests in `crates/devd-core`'s approval module and the HTTP approval tests. |
+| An approval matches the exact plan it was granted for. | The stored plan hash is compared; changed arguments do not match. | Unit tests in the approval store. |
+| A task is accepted only on recorded evidence, never on the model's claim. | `devd-agent`'s completion check reads evidence rows. | Tests in `crates/devd-agent`; see [`runs.md`](runs.md). |
+| Two non-isolated writers never run at once in one project. | The scheduler and the project write lease. | Unit tests in the team scheduler; the lease has an expiry and fencing value. |
+| A conversation's tools run only inside its project or worktree. | Every file and command capability is handed the conversation's working folder and refuses paths outside it. | Tests in `devd-agent`'s tool dispatch and the path guard. |
+
+## Honest gaps
+
+These are believed but **not yet machine-checked**, so they are listed here rather
+than assumed:
+
+* The paint-order invariant is enforced by construction in one function, not by a
+  test that renders every widget. A future canvas that reads a sibling's layout in
+  `prepare` would fail the same way. A headless GPUI render test is the right next
+  step.
+* The link property tests generate from a corpus plus random code points; they are
+  not a proof over every Unicode string. They do cover the boundary class that
+  panics (multi-byte characters, drive letters, `%20`, punctuation).
+* The approval and scheduler invariants rely on example tests rather than a
+  generated model of interleavings. A state-machine property test of the approval
+  queue is not written yet.

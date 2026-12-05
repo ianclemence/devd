@@ -5,8 +5,10 @@ choice constrains everything built afterwards.
 
 ## The decision
 
-`devd` gets **one application**: a local web app served by the `devd` binary on
-loopback, opened in a chrome-less browser window or in the native Tauri shell.
+`devd` gets **one application**, with several views of one capability registry:
+the native `devd-app` window, the HTML client `devd ui` serves on loopback, the
+terminal dashboard, the CLI and MCP. There is no second implementation of a
+screen or of a rule.
 
 ```
 devd ui
@@ -15,40 +17,41 @@ devd ui
   → opens it in an application window
 ```
 
-Inside the same binary, three surfaces over one core:
+Several surfaces over one core:
 
 | Surface | Transport | Who it is for |
 | --- | --- | --- |
+| `devd-app` | native GPU window over the loopback API | A person managing projects |
+| `devd ui` | HTTP on loopback, opened in a browser | A person on a machine without the native window |
 | `devd` | argv | Scripts, terminals, CI |
-| `devd ui` | HTTP on loopback + a window | A person managing projects |
+| the terminal dashboard | the terminal, over the same store | A person on SSH or in a console |
 | MCP | stdio/HTTP | Agents |
 
-All three call the same `Registry::dispatch`. None of them has a rule the others
-lack.
+All of them call the same `Registry::dispatch`. None has a rule the others lack.
 
 ## Why the API came before the native shell
 
-Tauri is the released desktop shell. It was not the *first* shell, for one
-concrete reason and one design reason.
+The released window is **`devd-app`**, a native GPUI application (see
+[`desktop.md`](desktop.md)). The API was built first, for one concrete reason and
+one design reason; the window that exists today is the third shell, not the
+first.
 
 **The concrete reason.** This machine builds for `x86_64-pc-windows-gnu` with a
-Zig-based C toolchain and no MSVC. Tauri's build step embeds a Windows resource
-manifest, which wants `rc.exe` or a working `windres`, and pulls in
-WebView2/COM bindings that assume the MSVC ABI. That is a real chance of spending
+Zig-based C toolchain and no MSVC. The first shell, Tauri, embeds a Windows
+resource manifest, which wants `rc.exe` or a working `windres`, and pulls in
+WebView2/COM bindings that assume the MSVC ABI. That was a real chance of spending
 hours on a toolchain failure instead of on the product.
 
-**The design reason.** A Tauri app whose UI is a webview cannot be inspected or
-driven by anything except a person with a mouse. An HTTP API over the same core
-can be tested in-process, called by `curl`, called by an agent, and wrapped in a
-Tauri window later without touching a line of UI code. Build the API and the UI;
-add the window when the window is the only thing missing.
+**The design reason.** A webview cannot be inspected or driven by anything except
+a person with a mouse. An HTTP API over the same core can be tested in-process,
+called by `curl`, called by an agent, and wrapped in a window later without
+touching a line of UI code. Building the API first is why every surface can now
+be a view of one registry instead of a screen with its own rules.
 
-The gap between the two is smaller than it looks. `devd ui` opens the app in a
-chrome-less window using the browser's own application mode, so there is no
-address bar, no tabs and no browser chrome — it reads as an application, not as a
-page. The Tauri shell adds a tray icon and a bundle with an installer; it serves
-the same HTML, CSS and JavaScript and has no privileged bridge. See
-[`desktop.md`](desktop.md).
+`devd ui` still serves the app in a browser for development and for machines
+without a GPU the window can use, and the Tauri shell remains in the tree as the
+first native experiment. The released `devd-app` calls the same loopback API with
+no privileged bridge. See [`desktop.md`](desktop.md).
 
 ## Why loopback HTTP is safe
 
@@ -166,8 +169,9 @@ handled rather than ignored:
   answers as devd. A port held by an unrelated program is never touched, and a
   record whose process is gone is replaced. See [`daemon.md`](daemon.md);
 * the interface has a **Quit devd** button, which calls `POST /api/shutdown` and
-  stops the server gracefully. The desktop shell also has a tray menu with the
-  same exit.
+  stops the server gracefully. The window's **Stop devd in the background** does
+  the same; closing the window alone leaves the resident daemon and its work
+  running.
 
 ## Command palette
 

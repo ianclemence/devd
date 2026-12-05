@@ -188,7 +188,9 @@ part comes up.
 | [`docs/devd-yml.md`](docs/devd-yml.md) | Declaring a project's processes. |
 | [`docs/git-cli.md`](docs/git-cli.md) | The Git commands and the capabilities behind them. |
 | [`docs/daemon.md`](docs/daemon.md) | The resident process, service ownership, maintenance, names and signed updates. |
-| [`docs/desktop.md`](docs/desktop.md) | The native window, its tray and what it adds to the server. |
+| [`docs/desktop.md`](docs/desktop.md) | The native window: startup, data, security, packaging and troubleshooting. |
+| [`docs/invariants.md`](docs/invariants.md) | The rules the window and the harness rely on, and how each is checked. |
+| [`docs/t3code.md`](docs/t3code.md) | What devd compared with T3 Code, what was ported, and what was deliberately not. |
 | [`docs/setup.md`](docs/setup.md) | What devd needs on a machine and how each requirement is met. |
 | [`docs/releasing.md`](docs/releasing.md) | How a release is built, signed and published. |
 | [`CHANGELOG.md`](CHANGELOG.md) | Release history. |

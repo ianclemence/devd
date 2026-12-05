@@ -250,18 +250,23 @@ token minted per process, and cannot be reached from another machine.
 
 A native toolkit beside the HTML interface would be a second implementation of
 every list, table, diff and consent screen, and the two would drift the first
-time a capability changed. The released desktop shell is Tauri 2 wrapping the
-same assets: it starts the same server in-process, points a webview at the same
-loopback origin, registers no privileged commands, and adds no second UI. See
+time a capability changed. The released window, `devd-app`, is therefore a view
+of the same capability registry, not a second application: it calls the loopback
+API with a session token, renders from the same cached state and event stream, and
+has no privileged path an agent or the browser does not have. `devd ui` serves
+the HTML client for browsers and for machines without a usable GPU. See
 [`desktop.md`](desktop.md).
 
 The terminal dashboard is the deliberate second surface: a different medium for
 a different situation (SSH, a console without a browser), not a copy of the
 same screens.
 
-**The window contains a browser, not a website.** Preview embeds the running
-site in an iframe, so the page you are building is one click from the page you
-are editing. The iframe is sandboxed and cannot navigate the window.
+**The window contains a browser, not a website.** The Browser pane drives a real
+browser process over its own debugging protocol and draws the frames it returns,
+so the page you are building is one click from the page you are editing. The page
+runs in a separate process and cannot reach the window's state. The HTML client
+uses a sandboxed iframe for the same preview; in both, a previewed site cannot
+navigate the interface.
 
 ## Choosing a folder
 
@@ -421,8 +426,8 @@ that shape today, and their capabilities appear in the CLI, the dashboard, the
 application window and the agent surface without a new safety decision being
 made, because all four read the same declarations.
 
-The desktop application is a native Tauri 2 window over the same server and the
-same assets, with no privileged IPC and no second interface. `devd ui` still
-serves the browser view for development and for systems where WebView2 is not
-available. See [`desktop.md`](desktop.md) and
+The desktop application is `devd-app`, a native GPUI window over the same server
+and capability registry, with no privileged IPC and no second set of rules.
+`devd ui` still serves the browser view for development and for systems where the
+native window cannot use a GPU. See [`desktop.md`](desktop.md) and
 [`../CHANGELOG.md`](../CHANGELOG.md).

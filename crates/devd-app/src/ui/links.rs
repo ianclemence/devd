@@ -281,6 +281,55 @@ mod tests {
     }
 
     #[test]
+    fn presented_chip_ranges_are_character_boundaries_in_the_drawn_text() {
+        // The chip a `devd://` address becomes is shorter than the address, so every
+        // range after it moves. The ranges the text element receives must still be
+        // whole characters inside the string it measures.
+        let parts = [
+            "devd://inbox",
+            "devd://runs/9f3a21c4d5e6",
+            "devd://projects/D%3A%5Cmy%20work",
+            "https://x.test/a_(b)",
+            "café",
+            "日本語",
+            "—",
+            " and/or ",
+            "\n",
+            "`",
+            "*",
+        ];
+        let mut seed = 0x51ed_2026u64;
+        for _ in 0..3_000 {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            let mut text = String::new();
+            for _ in 0..(1 + seed as usize % 6) {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                text.push_str(parts[seed as usize % parts.len()]);
+            }
+            let (shown, links) = present(&text, None);
+            let mut last = 0;
+            for (range, _) in links {
+                assert!(range.start < range.end, "{range:?} in {shown:?}");
+                assert!(range.end <= shown.len(), "{range:?} in {shown:?}");
+                assert!(
+                    shown.is_char_boundary(range.start) && shown.is_char_boundary(range.end),
+                    "a chip split a character: {range:?} in {shown:?}"
+                );
+                assert!(range.start >= last, "chip ranges are out of order");
+                last = range.end;
+                let _ = &shown[range];
+            }
+            if !text.to_ascii_lowercase().contains("devd://") {
+                assert_eq!(shown, text);
+            }
+        }
+    }
+
+    #[test]
     fn a_relative_path_without_a_project_is_not_guessed_at() {
         assert!(resolve("src/main.rs", None).is_empty());
     }

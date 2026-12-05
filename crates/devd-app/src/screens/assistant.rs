@@ -39,7 +39,10 @@ pub enum Item {
     /// nothing when it is the assistant itself. The room draws a name over each bubble, the way a
     /// group chat does, so the reader knows who is speaking without opening a conversation per agent.
     Devd {
-        blocks: Vec<Block>,
+        /// Parsed once per log event and shared by every fold that follows. A
+        /// conversation refolds whenever a new step is logged; without this a
+        /// long reply would re-parse every older message on every step.
+        blocks: Rc<Vec<Block>>,
         model: String,
         role: Option<String>,
         /// Whether this is a teammate's turn rather than the assistant's: it is drawn as a bubble.
@@ -75,9 +78,25 @@ pub enum Item {
     Changes { event: i64, files: Vec<(String, String)>, undone: bool },
 }
 
+/// Parsed assistant text, by log event and the block's place in that event.
+///
+/// A reply is parsed once. The transcript refolds whenever another step is
+/// logged, so without this every new step re-parsed every earlier reply.
+pub type ParseCache = HashMap<(i64, usize), Rc<Vec<Block>>>;
+
 /// Fold a conversation's events into the items a person reads. `running` says the newest turn is still
 /// being written: its model, tokens and cost are not shown until the turn is done.
+#[cfg(test)]
 pub fn fold(events: &[Value], pending: &[&str], running: bool) -> Vec<Item> {
+    fold_with(events, pending, running, &mut ParseCache::new())
+}
+
+fn fold_with(
+    events: &[Value],
+    pending: &[&str],
+    running: bool,
+    parsed: &mut ParseCache,
+) -> Vec<Item> {
     let mut items: Vec<Item> = Vec::new();
     // Where each tool call landed, so its result can be attached to it.
     let mut calls: HashMap<String, usize> = HashMap::new();
@@ -112,7 +131,13 @@ pub fn fold(events: &[Value], pending: &[&str], running: bool) -> Vec<Item> {
             }),
             "assistant" => {
                 let model = data["model"].as_str().unwrap_or_default().to_string();
-                for block in data["content"].as_array().map(Vec::as_slice).unwrap_or(&[]) {
+                for (index, block) in data["content"]
+                    .as_array()
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[])
+                    .iter()
+                    .enumerate()
+                {
                     match block["type"].as_str().unwrap_or_default() {
                         "text" => {
                             let text = block["text"].as_str().unwrap_or_default();
@@ -120,8 +145,22 @@ pub fn fold(events: &[Value], pending: &[&str], running: bool) -> Vec<Item> {
                                 let role = event["role"].as_str().map(str::to_string);
                                 let heading = role.is_some() && speaker != role;
                                 speaker = role.clone();
+                                let key = (data_event_id, index);
+                                let blocks = parsed
+                                    .get(&key)
+                                    .cloned()
+                                    .unwrap_or_else(|| Rc::new(markdown::parse(text)));
+                                // Optimistic rows carry id 0; two of them would share a key.
+                                if data_event_id > 0 {
+                                    // A window left open for days sees many conversations.
+                                    // Keep the reuse for the working set, not a leak.
+                                    if parsed.len() > 4096 {
+                                        parsed.clear();
+                                    }
+                                    parsed.insert(key, blocks.clone());
+                                }
                                 items.push(Item::Devd {
-                                    blocks: markdown::parse(text),
+                                    blocks,
                                     model: model.clone(),
                                     role: if heading { role } else { None },
                                     // A teammate's turn is a bubble even when its heading is folded
@@ -359,6 +398,8 @@ pub struct Transcript {
     events: usize,
     /// Whether the newest turn was still running when the items were folded.
     running: bool,
+    /// Assistant text already parsed, so a refold reuses it instead of reading it again.
+    parsed: ParseCache,
     items: Rc<Vec<Item>>,
     /// The reply being written, parsed, with the length of the text it was parsed from.
     writing: Option<(usize, Rc<Vec<Block>>)>,
@@ -374,6 +415,7 @@ impl Transcript {
             thread: None,
             events: 0,
             running: false,
+            parsed: ParseCache::new(),
             items: Rc::new(Vec::new()),
             writing: None,
             list: ListState::new(0, ListAlignment::Bottom, px(600.0)),
@@ -387,7 +429,7 @@ impl Transcript {
         let before = self.items.len() + usize::from(self.writing.is_some());
         // The turn ending changes a label without adding an event, so it is part of what is folded.
         if switched || events.len() + pending.len() != self.events || running != self.running {
-            self.items = Rc::new(fold(events, pending, running));
+            self.items = Rc::new(fold_with(events, pending, running, &mut self.parsed));
             self.events = events.len() + pending.len();
             self.running = running;
             self.thread = Some(thread.to_string());
@@ -1999,7 +2041,7 @@ fn draw(thread: &str, index: usize, item: &Item, resume: bool, cx: &App) -> AnyE
             thread: said_in,
         } => devd_writes(
             &format!("{thread}.{index}"),
-            blocks,
+            blocks.as_ref().as_slice(),
             model,
             TurnStyle {
                 role: role.as_deref(),
@@ -2493,6 +2535,30 @@ mod tests {
         assert!(matches!(&items[0], Item::You { .. }));
         assert_eq!(items[1], Item::Notice("devd asked again whether the goal is met · 3 of 25".into()));
         assert_eq!(items.len(), 2);
+    }
+
+    #[test]
+    fn assistant_text_is_parsed_once_across_refolds() {
+        let logged = json!({
+            "id": 7,
+            "kind": "assistant",
+            "data": {
+                "model": "deepseek-flash",
+                "content": [{ "type": "text", "text": "**bold** and `code`" }]
+            }
+        });
+        let mut parsed = ParseCache::new();
+        let first = fold_with(std::slice::from_ref(&logged), &[], false, &mut parsed);
+        let second = fold_with(std::slice::from_ref(&logged), &[], false, &mut parsed);
+        let blocks = |items: &[Item]| match &items[0] {
+            Item::Devd { blocks, .. } => blocks.clone(),
+            other => panic!("expected a reply, got {other:?}"),
+        };
+        assert!(
+            Rc::ptr_eq(&blocks(&first), &blocks(&second)),
+            "the refold parsed the same reply again"
+        );
+        assert_eq!(parsed.len(), 1, "one event is one parse");
     }
 
     #[test]

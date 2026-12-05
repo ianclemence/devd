@@ -1,158 +1,105 @@
-# The desktop shell
+# The native window
 
-The released desktop application is a Tauri 2 window over the **same** devd
-server and the **same** HTML, CSS and JavaScript as `devd ui`. It is not a second
-interface and it has no privileged bridge.
+The released desktop application is **`devd-app`**, a native window drawn on the
+GPU with [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui).
+There is no webview and no browser engine; the same Rust crates that answer the
+command line and the HTTP API also draw the screen.
 
 ```text
-devd-desktop.exe
-  ├─ capability registry (devd-bootstrap)
-  ├─ workspace: project processes
-  ├─ loopback HTTP server (devd-server, ephemeral port)
-  └─ Tauri webview ──HTTP──> http://127.0.0.1:<port>/
+devd-app
+  ├─ GPUI window (Direct3D 11 / Metal / Vulkan)
+  ├─ sync engine: cached reads, live events, writes
+  └─ loopback HTTP client ──> devd (resident daemon or this process)
+                               ├─ capability registry
+                               ├─ SQLite state and audit trail
+                               └─ workspace: project processes, PTYs, browser
 ```
+
+The window is a client of the same capability registry as the browser interface,
+`devd ui`, the terminal dashboard and MCP. An action taken in the window has the
+same schema validation, permission tier, approval record and audit entry as the
+same action taken from an agent or a script. There is no privileged path into the
+application, and no second implementation of a rule.
 
 ## Startup
 
-1. `Bootstrap::discover()` resolves `DEVD_HOME`, opens and migrates SQLite,
-   discovers Git, creates the process-owning workspace and registers every
-   capability once.
-2. A background thread starts a multi-thread Tokio runtime and calls
-   `devd_server::serve_with` with port `0`, the shared workspace, and an external
-   shutdown receiver.
-3. The server binds loopback, chooses an ephemeral port, injects the bearer token
-   into the HTML and reports readiness over an in-process channel.
-4. The window navigates to that loopback origin. The UI then behaves exactly as
-   it does in a browser: it calls the API with the token from the page.
+1. `devd-app` reads `DEVD_HOME` (or the platform default) and asks for the
+   instance record.
+2. If a devd is already running, the window attaches to it: it opens no store,
+   builds no registry, and owns no background work.
+3. If nothing is running, `devd-app` starts the resident `devd` daemon and
+   attaches to it. The daemon owns scheduled work, the agent host, project
+   processes and the audit trail, so closing the window does not stop a run.
+4. Only when the daemon cannot be started (`DEVD_RESIDENT=0`, a throwaway test
+   home, or a missing `devd` binary) does the window become the instance and
+   serve the API itself.
+5. The window reads the cached state first, then catches up from the event
+   stream. The first frame is written to `startup.json` beside the state so a
+   slow launch is a measured number, not an impression.
 
-If the backend does not become ready within 30 seconds, or fails to start, the
-window shows the real error rather than a blank page.
+A route may be passed on the command line, in the same words a link or an agent
+uses: `devd-app /sites/blog`, `devd-app /assistant/<id>`, `devd-app /projects/<dir>/changes`.
 
-## Shutdown
+## Closing and stopping
 
-Closing the window hides it in the notification area; the process and its
-backend keep running, so agents, shares and services are not interrupted by
-closing a window. **Quit devd** in the tray menu is the explicit exit: it sends
-the shutdown signal, the HTTP server stops accepting, `Workspace` is dropped and
-project processes are terminated. The same path runs on `RunEvent::Exit`;
-shutdown is idempotent.
+Closing the window ends the `devd-app` process. It does not stop the resident
+daemon, so shares, services and agent runs continue. **Stop devd in the
+background** in the command menu (`Ctrl+K`, "stop devd") is the explicit act; it
+sends the shutdown signal, stops the agent host and project processes, and
+closes the window.
 
-## The tray
+## Where the data lives
 
-Right-clicking the notification-area icon opens a menu built from the same
-capability API as the window, so every action has the same permissions and the
-same audit trail. Left-clicking the icon restores the window (and reloads it only
-if it is showing the browser's network-error page).
+The window and the daemon read the same home:
 
-The menu is rebuilt from live state every thirty seconds instead of being a
-startup snapshot:
+| Platform | Default `DEVD_HOME` |
+|---|---|
+| Windows | `%LOCALAPPDATA%\devd` |
+| macOS | `~/Library/Application Support/devd` |
+| Linux | `~/.local/share/devd` |
 
-* the title row names the version, the loopback address, and how many services
-  are running or how many incidents are open;
-* **Health** lists recent self-healing incidents and what was done, or says
-  there are none, and links to Diagnostics;
-* **www** lists registered projects, opening each project's folder;
-* **Quick Share** lists every open link with its real public address (open or
-  stop) and every site that can be shared;
-* **Services** names each service's actual state (`running`, `stopped`,
-  `running, not answering`), enables Start/Stop/Restart only when they would
-  act, and links to per-service logs, install and adoption;
-* **Start All** and **Stop All** call the dependency-ordered `stack.up` and
-  `stack.down` capabilities, so they never touch a process devd does not own;
-* The remaining items are **Quick app**, **Tools**, **Terminal**, **Preferences**,
-  the devd and projects folders, the desktop log, **Start at login** and
-  **Quit devd**.
+`DEVD_HOME` overrides it. The state database, logs, installed runtimes, services,
+projects and secrets live there. `startup.json` records the last launch's phases;
+`daemon.log` records the resident process.
 
-Menu handlers return immediately; actions that take seconds (starting the stack,
-opening or closing a tunnel, restarting a service) run on their own thread.
-A second launch focuses the running window instead of adding a second icon.
+## Security
 
-## Permissions and isolation
+- **No webview, no page IPC.** A previewed site is not a script running beside
+  the window's state; the Browser pane is a separate browser process driven over
+  its own debugging protocol, and the Terminal pane is a real PTY.
+- **The session token is held in memory.** It is used for the loopback calls the
+  window makes and is never written to disk or put on a command line.
+- **The server is the boundary.** The window cannot call a capability directly;
+  every action goes through the registry's tier rules and approval queue, with
+  the same actor and audit record as the browser.
+- **Paths are data.** A path a model writes is not trusted: reading, writing and
+  running are capabilities with their own rules, and the project's working folder
+  is the boundary for a conversation's tools.
 
-* **No Tauri commands are registered.** The window has only `core:default`
-  permissions; there is no shell, filesystem or process plugin. A compromised
-  page has no IPC function to call.
-* The capability file lists only the `main` window. It has no `remote` entry, so
-  the loopback origin — which is remote from Tauri's point of view — cannot
-  reach IPC, even if a command is added later by mistake.
-* Top-level navigation is allowed only within `http://127.0.0.1:<port>`
-  (`localhost` and `[::1]` are also accepted). Any other HTTP(S) URL is opened in
-  your browser and refused in the shell. `about:blank` is used only for the
-  startup-error page.
-* The Preview iframe keeps its existing sandbox. A previewed website is a
-  different origin, inside a sandboxed frame, and has no path to the Tauri shell
-  or to the native window.
-* The bearer token is generated by the server and delivered to the window in the
-  HTML over loopback. It is never written to disk, never placed on a command
-  line, and never returned by an endpoint.
-* The preview continues to use the site's own localhost HTTPS URL. The CA trust
-  story is unchanged.
+## Building and packaging
 
-## Getting a working window
-
-A window is not one file. `devd-desktop.exe` loads `WebView2Loader.dll` from the
-folder it lives in, so download the portable **zip** (or the installer), not the
-standalone `devd-desktop-...exe`. The zip also carries `devd.exe` and
-`launch.vbs`; the launcher runs `devd setup` on the first start, then opens the
-window.
-
-The published window is Windows x86_64 only today. The same code builds on
-macOS; on Linux the server and the web interface are the supported path
-(`devd ui`). [`platforms.md`](platforms.md) is the matrix.
-
-If the window does not open:
-
-1. Read `%LOCALAPPDATA%\devd\desktop.log`; the startup error is written there.
-2. The window needs the Microsoft Edge WebView2 runtime. It ships with current
-   Edge; if it is missing, install it from
-   <https://developer.microsoft.com/microsoft-edge/webview2/>.
-3. The command line works without the window: `devd ui` serves the same
-   interface at a loopback address.
-
-## Building
-
-Requirements:
-
-* Rust 1.77 or newer (the release is built with the `x86_64-pc-windows-gnu`
-  toolchain in this repository) and a C compiler for the bundled SQLite.
-* WebView2 runtime on Windows 10/11. It ships with current Edge; the installer
-  does not bundle a second browser engine.
-* Tauri CLI 2 (`cargo install tauri-cli --version "^2"`) only for producing the
-  installer. `cargo build -p devd-desktop` produces the portable executable.
+Requirements: Rust (the workspace's `rust-version`), a C compiler for the
+bundled SQLite, and on Windows the Windows SDK's `fxc.exe` for the release
+shader build.
 
 ```powershell
-cargo build --release -p devd-desktop
-cargo tauri build --target x86_64-pc-windows-gnu
+cargo build --release -p devd-app
 ```
 
-The Tauri configuration points `frontendDist` at `crates/devd-server/ui` so the
-bundle uses the same source assets as the server. At runtime the window does not
-load the bundled copy: it loads the server's `/` with the token injected.
+A release build ahead of time compiles GPUI's shaders; the CI job puts the SDK's
+`fxc.exe` on `PATH` first. Packaging is in `installer/devd-app.nsi` (Windows,
+run with NSIS 3), `scripts/package-macos.sh` and `scripts/package-linux.sh`. The
+release workflow builds and runs each platform in CI; see
+[`releasing.md`](releasing.md).
 
-### Packaging
+## If the window does not open
 
-`cargo tauri build` produces MSI and NSIS bundles under
-`target/<triple>/release/bundle/` when the required bundler is available. The
-repository's own installer script (`scripts/release-installer.ps1`) builds the
-release binaries and compiles `installer/devd.nsi` with NSIS 3, installing
-`devd.exe`, `devd-desktop.exe`, `WebView2Loader.dll`, the launcher, shortcuts and
-the uninstaller under `%LOCALAPPDATA%\Programs\devd`. The portable zip carries
-the desktop executable and the loader DLL together; the executable will not start
-without the DLL beside it.
-
-## Running beside the daemon
-
-* **The window is a client of the resident process when there is one.** If
-  `devd daemon` is running the window loads the interface that process serves and
-  starts no backend of its own, so there is one owner of scheduled work and of
-  project processes. With no daemon the window starts its own backend and becomes
-  the instance until it closes. See [`daemon.md`](daemon.md).
-
-* WebView2 availability is a Windows prerequisite. On Linux, Tauri uses
-  WebKitGTK and must be built on that platform; the release artifacts here are
-  Windows.
-* The installer is not code-signed. Windows SmartScreen warns once; the published
-  SHA-256 verifies the download.
-* The Tauri window itself is a webview, so the terminal is still rendered by
-  xterm.js rather than a native terminal control. This is deliberate: it is the
-  same terminal implementation as the browser surface.
+1. Run `devd-app` from a terminal; it prints what stopped it before any window
+   exists (no graphics driver, no running devd it can start).
+2. Read `startup.json` and `daemon.log` under `DEVD_HOME`.
+3. The command line and web interface work without the window: `devd ui` serves
+   the same screens at a loopback address, and `devd --help` lists the terminal
+   commands.
+4. On Linux the window needs Vulkan (`mesa-vulkan-drivers` on most distributions,
+   or the vendor driver) and the same libraries a GPU application expects. On
+   macOS it needs Metal, which every supported Mac has.

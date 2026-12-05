@@ -11,7 +11,7 @@ Packages for all three platforms are built by `.github/workflows/release.yml`:
 
 - A push to `gpui-native` (or a manual run) builds and uploads the packages as workflow artifacts, so a problem shows up before a release.
 - A tag `v<version>` builds them again and creates a **draft** release with the packages and `SHA256SUMS.txt`. The body is the version's section of `CHANGELOG.md` and a short install table.
-- A person reads the draft, signs the checksum file on their own machine (`devd update sign SHA256SUMS.txt`, with `DEVD_RELEASE_KEY_FILE` set), attaches `SHA256SUMS.txt.sig`, and publishes. The signing key is never given to CI. A release without the signature installs by hand, but `devd update` refuses it.
+- The draft job signs `SHA256SUMS.txt` with the repository secret `DEVD_RELEASE_KEY`, using the Linux `devd` binary from the same build (`devd update sign`). If the secret is missing the job fails rather than publishing a release `devd update` cannot verify. A person reads the signed draft and publishes it.
 
 Packaging is in `installer/devd-app.nsi` (Windows), `scripts/package-macos.sh` and `scripts/package-linux.sh`. The older local scripts below still build the previous web-view window's installer.
 
@@ -24,49 +24,34 @@ A build that cannot be run is not a release artifact.
 
 ## Version
 
-The version lives in `Cargo.toml`, and every crate inherits it. The desktop
-manifest, `crates/devd-desktop/tauri.conf.json`, carries the same value because
-the window's file version comes from it; a test fails if the two disagree. Bump
-both, add the version's section to `CHANGELOG.md`, then build. That section is
-also the release body.
+The version lives in `Cargo.toml`, and every crate inherits it; `devd-app`
+reports it from there. The historical Tauri manifest,
+`crates/devd-desktop/tauri.conf.json`, carries the same value, and a test fails if
+the two disagree. Bump both, add the version's section to `CHANGELOG.md`, then
+build. That section is also the release body.
 
 ## Windows
 
-```powershell
-.\scripts\release-windows.ps1            # tests, build, smoke test, checksum
-.\scripts\release-windows.ps1 -SkipTests # when the suite has just been run
-```
-
-Output:
+The release workflow is the supported path. It runs the workspace tests, builds
+`devd` and `devd-app` for `x86_64-pc-windows-gnu`, runs what it built, and
+packages them:
 
 ```text
-dist/devd-v<version>-x86_64-pc-windows-gnu.exe
-dist/devd-desktop-v<version>-x86_64-pc-windows-gnu.exe
-dist/devd-desktop-v<version>-x86_64-pc-windows-gnu.zip
-dist/SHA256SUMS.txt
+devd-<version>-windows-x64-setup.exe   per-user installer (NSIS 3)
+devd-<version>-windows-x64.zip         portable: devd.exe, devd-app.exe, LICENSE, README
+devd-v<version>-x86_64-pc-windows-gnu.exe           updater asset (CLI)
+devd-desktop-v<version>-x86_64-pc-windows-gnu.exe   updater asset (window)
 ```
 
-`devd-desktop.exe` is the native Tauri shell and contains its own backend; it
-does not need the CLI binary at run time. It does need `WebView2Loader.dll` in
-the same directory, which is why the zip carries both. Building it needs the
-WebView2 headers used by Tauri, which the Rust crates provide, and a C compiler
-for SQLite.
-
-The installer is a second artifact:
-
-```powershell
-.\scripts\release-installer.ps1
-```
-
-It rebuilds both release binaries, then compiles `installer/devd.nsi` into
-`dist/devd-setup-<version>.exe` and rewrites the checksum file. The installer
-places `devd.exe`, `devd-desktop.exe`, the launcher, shortcuts and the
-uninstaller under `%LOCALAPPDATA%\Programs\devd`. NSIS 3 is required; pass
-`-Nsis <path to makensis.exe>` when it is not at the default location.
+`scripts/release-windows.ps1` and `scripts/release-installer.ps1` are the older
+local scripts for the previous Tauri window; they are kept for the historical
+`devd-desktop` binary, not for the released `devd-app`. The installer itself is
+`installer/devd-app.nsi`; it places `devd.exe`, `devd-app.exe`, the launcher,
+shortcuts and the uninstaller under `%LOCALAPPDATA%\Programs\devd`.
 
 The installer must be exercised, not just built: install it, let the finish page
 run `devd setup`, check the Start Menu shortcut opens the native window, exercise
-Agents, Processes, Shared and a site's Preview tab, then uninstall it. The
+Assistant, Projects, Services and a site's Preview tab, then uninstall it. The
 per-user install and its uninstaller are both reversible without administrator
 rights.
 
@@ -140,13 +125,12 @@ will read when it exists.
 3. Documentation updated: `README.md`, `docs/security.md`, `docs/platforms.md`
    (what has been run where) and `docs/architecture.md` where the release
    changed what they describe.
-4. `SHA256SUMS.txt` is signed. Set `DEVD_RELEASE_KEY_FILE` to the maintainer's
-   key file before `scripts/release-installer.ps1`, which runs
-   `devd update sign dist/SHA256SUMS.txt` and writes `SHA256SUMS.txt.sig`. Attach
-   both. A release without the signature still installs by hand, but
-   `devd update` refuses it. The matching public key is `RELEASE_PUBLIC_KEY` in
-   `crates/devd-core/src/update.rs`; `devd update keygen --out <file>` makes a
-   pair.
+4. `SHA256SUMS.txt` is signed. The draft job in `.github/workflows/release.yml`
+   reads `secrets.DEVD_RELEASE_KEY` and runs `devd update sign` with the Linux
+   binary from the same build; it fails if the secret is missing. For a local
+   build, set `DEVD_RELEASE_KEY_FILE` and run `devd update sign`. The matching
+   public key is `RELEASE_PUBLIC_KEY` in `crates/devd-core/src/update.rs`;
+   `devd update keygen --out <file>` makes a pair.
 5. `git status` clean after committing, `git push origin main` done.
 6. Artifacts built and executed on each platform being published.
 7. Tag created and pushed, release published, assets uploaded.
