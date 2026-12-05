@@ -30,6 +30,7 @@ chrono = { workspace = true }
 open = { workspace = true }
 ureq = { workspace = true, features = ["json"] }
 zip = { workspace = true }
+flate2 = { workspace = true }
 futures = "0.3"
 unicode-segmentation = "1"
 # Decoding the Browser pane's live frames into images the GPU draws, without gpui's asset cache (which keeps every

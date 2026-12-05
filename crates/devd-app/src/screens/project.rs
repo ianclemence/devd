@@ -1428,6 +1428,10 @@ fn binary_view(dir: &str, rel: &str, cx: &mut Context<Shell>) -> Div {
 fn document_view(document: documents::Preview, cx: &mut Context<Shell>) -> Div {
     let t = theme(cx).clone();
     let blocks = devd_app_core::markdown::parse(&document.text);
+    let label = match &document.detail {
+        Some(detail) => format!("{} · {detail}", document.kind.to_uppercase()),
+        None => document.kind.to_uppercase(),
+    };
     let body: AnyElement = if document.text.trim().is_empty() {
         ui::empty(
             "file",
@@ -1457,7 +1461,7 @@ fn document_view(document: documents::Preview, cx: &mut Context<Shell>) -> Div {
                     div()
                         .text_size(px(size::TEXT_XS))
                         .text_color(t.faint)
-                        .child(document.kind.to_uppercase()),
+                        .child(label),
                 )
                 .children(document.truncated.then(|| {
                     div()
