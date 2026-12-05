@@ -23,6 +23,7 @@ specific past bug; "not machine-checked" is stated rather than implied.
 | A scroll is a bounded swipe inside the picture and in the direction of the content. | `scroll_swipe` bounds the travel and clamps it to the picture; `device.swipe` clamps the duration. | Unit: `a_wheel_turn_is_a_bounded_swipe_and_an_edge_still_moves`. |
 | Every crumb is an ancestor of the open file, and the last is the file. | `crumb_paths` folds both separators into one list; `breadcrumbs` only makes the ancestors buttons. | Unit: `every_crumb_is_an_ancestor_of_the_file`. |
 | Reading a diff, or computing one between two texts, never panics and never emits an empty hunk. | `diff::parse` and `diff::between` only emit hunks with lines; both accept arbitrary text. | Property: `diffs_are_total_over_generated_text`, 2,000 generated pairs. |
+| A merge passes an untouched side through byte-for-byte, makes an identical change once, and names a real region of the base in a conflict. | `merge3::merge` computes each side's edits against the base; an empty edit list on one side returns the other. | Property: `a_merge_passes_an_untouched_side_through_unchanged`, 1,500 generated triples. |
 | Clipping shortens by characters and never emits a control character. | `truncate` and `head` sanitise first and take `chars()`. | Property: `clipping_is_character_safe_and_never_passes_a_control_character` in `crates/devd-tui/src/view.rs`, 2,000 generated strings. |
 
 ## Routing and state

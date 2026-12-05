@@ -10,6 +10,19 @@ may change capability identifiers where the design was wrong.
 
 ---
 
+## [0.45.15] - 2026-12-06 - A merge keeps the side nobody touched
+
+### Tests
+
+- **Property: the three-way merge never changes the side nobody touched.** Over 1,500 generated triples
+  of base, ours and theirs, `merge(base, base, theirs)` is exactly `theirs`, `merge(base, ours, base)` is
+  exactly `ours`, and the same change on both sides is made once. Every conflict names a real range of
+  the base, or the point between two lines when both sides inserted something there.
+- The generator covers blank lines, indentation, non-ASCII text, a last line without a newline, and a
+  text with no final newline: the shapes where a line-based merge loses or duplicates a line.
+
+---
+
 ## [0.45.14] - 2026-12-06 - The documentation checks its own links
 
 ### Tests

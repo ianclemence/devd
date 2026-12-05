@@ -9,6 +9,7 @@
 //! person thought of, and the generator is a small deterministic xorshift so a
 //! failure reproduces on every machine.
 
+use devd_core::merge3::{Inserts, Merged, merge};
 use devd_core::util::args_identity;
 use serde_json::{json, Map, Value};
 
@@ -153,6 +154,74 @@ fn different_arguments_do_not_share_an_identity() {
                 args_identity(&b),
                 "two generated calls share an identity: {a} and {b}"
             );
+        }
+    }
+}
+
+/// A small text made of the lines a merge sees: blank, indented, non-ASCII, a
+/// line with no trailing newline, and a final newline or no final newline.
+fn lines_text(rng: &mut Rng) -> String {
+    const LINES: &[&str] = &["", "alpha", "beta", "  indented", "café", "x = 1", "}"];
+    let count = rng.below(9);
+    let mut out = String::new();
+    for i in 0..count {
+        out.push_str(LINES[rng.below(LINES.len())]);
+        if i + 1 < count || rng.below(2) == 0 {
+            out.push('\n');
+        }
+    }
+    out
+}
+
+#[test]
+fn a_merge_passes_an_untouched_side_through_unchanged() {
+    let mut rng = Rng::new(0x3ee_5eed);
+    for _ in 0..1_500 {
+        let base = lines_text(&mut rng);
+        let ours = lines_text(&mut rng);
+        let theirs = lines_text(&mut rng);
+
+        // One side untouched: the other side is the answer, byte for byte.
+        let clean = |m: Merged| match m {
+            Merged::Clean(text) => text,
+            Merged::Conflicts(regions) => panic!("unexpected conflict: {regions:?}"),
+        };
+        assert_eq!(
+            clean(merge(&base, &base, &theirs, Inserts::Conflict).unwrap()),
+            theirs,
+            "an untouched ours side changed theirs"
+        );
+        assert_eq!(
+            clean(merge(&base, &ours, &base, Inserts::Conflict).unwrap()),
+            ours,
+            "an untouched theirs side changed ours"
+        );
+        // Both sides made the same change: it is made once, not twice.
+        assert_eq!(
+            clean(merge(&base, &ours, &ours, Inserts::Conflict).unwrap()),
+            ours,
+            "the same change on both sides was not made once"
+        );
+
+        // Whatever the inputs, the merge answers, and every conflict names a
+        // non-empty region of the base text.
+        if let Merged::Conflicts(regions) =
+            merge(&base, &ours, &theirs, Inserts::Conflict).unwrap()
+        {
+            let base_lines = base.split_inclusive('\n').count();
+            for region in regions {
+                // A conflict is a range of base lines, or the point between two
+                // lines when both sides inserted something there.
+                assert!(region.start <= region.end, "{region:?} runs backwards");
+                assert!(
+                    region.end <= base_lines,
+                    "{region:?} is outside {base_lines} base lines"
+                );
+                assert!(
+                    !region.ours.is_empty() || !region.theirs.is_empty(),
+                    "{region:?} conflicts over no change"
+                );
+            }
         }
     }
 }
