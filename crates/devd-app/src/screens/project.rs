@@ -11,8 +11,11 @@
 //! commit message being written. Everything else is read through the sync engine, which keeps it true as
 //! events arrive, so a change the assistant makes appears here without a refresh.
 
+use std::cell::RefCell;
 use std::collections::HashSet;
 use std::io::Read;
+use std::rc::Rc;
+use std::time::SystemTime;
 
 use devd_app_core::nav::Route;
 use devd_app_core::project::{Group, ProjectTab};
@@ -46,6 +49,11 @@ pub struct ProjectUi {
     file: Option<String>,
     /// How many of its lines are read.
     file_lines: usize,
+    /// The last document preview, kept across repaints. Reading a Word file or a
+    /// PDF is not cheap, and a window repaints for a cursor blink or a sync
+    /// beat; the cache is keyed by the file and its size and modification time,
+    /// so a changed file is read again.
+    preview: Rc<RefCell<Option<CachedPreview>>>,
     /// The change shown in the diff: a path, and whether it is the staged side.
     change: Option<(String, bool)>,
     /// Changes a person has read in this review, by path. A change that has been read is dimmed and
@@ -350,6 +358,7 @@ fn view_of(shell: &Shell) -> ProjectView {
         open: u.open.clone(),
         file: u.file.clone(),
         file_lines: u.file_lines,
+        preview: u.preview.clone(),
         change: u.change.clone(),
         read: u.read.clone(),
         commit: u.commit.clone(),
@@ -373,6 +382,7 @@ struct ProjectView {
     open: HashSet<String>,
     file: Option<String>,
     file_lines: usize,
+    preview: Rc<RefCell<Option<CachedPreview>>>,
     change: Option<(String, bool)>,
     /// Changes a person has read in this review.
     read: HashSet<String>,
@@ -387,6 +397,53 @@ struct ProjectView {
     scroll: ScrollHandle,
     goto: Option<u32>,
     body_scroll: ScrollHandle,
+}
+
+/// One document preview, and the file version it was read from.
+struct CachedPreview {
+    key: String,
+    stamp: (u64, Option<SystemTime>),
+    preview: Option<Rc<documents::Preview>>,
+}
+
+/// A preview from the cache, or a fresh read stored for the next repaint.
+///
+/// The decision is separate from reading the file so it can be tested without a
+/// window: the same key and stamp reuse the value, a changed stamp or key reads
+/// again.
+fn preview_for(
+    cache: &RefCell<Option<CachedPreview>>,
+    key: &str,
+    stamp: (u64, Option<SystemTime>),
+    read: impl FnOnce() -> Option<documents::Preview>,
+) -> Option<Rc<documents::Preview>> {
+    if let Some(cached) = cache.borrow().as_ref()
+        && cached.key == key
+        && cached.stamp == stamp
+    {
+        return cached.preview.clone();
+    }
+    let preview = read().map(Rc::new);
+    *cache.borrow_mut() = Some(CachedPreview {
+        key: key.to_string(),
+        stamp,
+        preview: preview.clone(),
+    });
+    preview
+}
+
+/// The document preview for a file, read at most once per file version.
+fn document_preview(
+    abs: &str,
+    rel: &str,
+    cache: &RefCell<Option<CachedPreview>>,
+) -> Option<Rc<documents::Preview>> {
+    let stamp = std::fs::metadata(abs)
+        .map(|m| (m.len(), m.modified().ok()))
+        .unwrap_or((0, None));
+    preview_for(cache, &format!("{abs}\u{0}{rel}"), stamp, || {
+        documents::preview(abs, rel)
+    })
 }
 
 /// The first row: the six places of a project.
@@ -1425,7 +1482,7 @@ fn binary_view(dir: &str, rel: &str, cx: &mut Context<Shell>) -> Div {
 /// A document's text, drawn with the same Markdown component as a reply. The
 /// archive's formatting is not reproduced; the words are, and a line saying
 /// what kind of document it is and whether the preview was shortened.
-fn document_view(document: documents::Preview, cx: &mut Context<Shell>) -> Div {
+fn document_view(document: Rc<documents::Preview>, cx: &mut Context<Shell>) -> Div {
     let t = theme(cx).clone();
     let blocks = devd_app_core::markdown::parse(&document.text);
     let label = match &document.detail {
@@ -1596,7 +1653,9 @@ fn file_view(dir: &str, rel: &str, view: &ProjectView, cx: &mut Context<Shell>) 
     // Read the header once: the same answer decides whether the file is drawn as
     // a picture, whether Edit is offered, and whether the text reader is asked.
     let picture = is_image(rel) && image_bytes(&abs, rel);
-    let document = (!picture).then(|| documents::preview(&abs, rel)).flatten();
+    let document = (!picture)
+        .then(|| document_preview(&abs, rel, &view.preview))
+        .flatten();
     let binary = document.is_none() && !picture && (is_binary(rel) || binary_bytes(&abs));
     let toggle = markdown.then(|| {
         Button::new(
@@ -3412,5 +3471,77 @@ mod tests {
         ] {
             assert!(!is_image(text), "{text} is not a picture");
         }
+    }
+
+    #[test]
+    fn a_document_preview_is_read_once_per_file_version() {
+        use std::cell::Cell;
+        let cache = RefCell::new(None);
+        let reads = Cell::new(0);
+        let read = |text: &str| {
+            reads.set(reads.get() + 1);
+            Some(documents::Preview {
+                kind: "Word document",
+                detail: None,
+                text: text.to_string(),
+                truncated: false,
+            })
+        };
+
+        let first = preview_for(&cache, "a.docx", (10, None), || read("first")).unwrap();
+        assert_eq!(first.text, "first");
+        // The same file version is not read again, even when the page repaints.
+        let same = preview_for(&cache, "a.docx", (10, None), || read("second")).unwrap();
+        assert_eq!(same.text, "first", "the same version was read again");
+        assert_eq!(reads.get(), 1);
+
+        // A write changes the stamp, and the file is read again.
+        let changed = preview_for(&cache, "a.docx", (11, None), || read("third")).unwrap();
+        assert_eq!(changed.text, "third");
+        assert_eq!(reads.get(), 2);
+
+        // Another file is another key.
+        let other = preview_for(&cache, "b.docx", (11, None), || read("fourth")).unwrap();
+        assert_eq!(other.text, "fourth");
+        assert_eq!(reads.get(), 3);
+    }
+
+    /// A timing probe rather than a correctness test, so it is not part of the
+    /// normal suite. Run it with `--ignored --nocapture` to see the numbers.
+    #[test]
+    #[ignore = "timing: run with --ignored --nocapture"]
+    fn a_cached_preview_beats_rereading_a_large_document() {
+        use std::io::Write as _;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("big.docx");
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        zip.start_file("word/document.xml", options).unwrap();
+        let mut xml = String::from("<w:document><w:body>");
+        for i in 0..20_000 {
+            xml.push_str(&format!("<w:p><w:r><w:t>line {i}</w:t></w:r></w:p>"));
+        }
+        xml.push_str("</w:body></w:document>");
+        zip.write_all(xml.as_bytes()).unwrap();
+        zip.finish().unwrap();
+
+        let abs = path.to_str().unwrap();
+        let cache = RefCell::new(None);
+        // Warm the cache first; the probe compares a hit with a full read.
+        let _ = document_preview(abs, "big.docx", &cache);
+        let began = std::time::Instant::now();
+        for _ in 0..50 {
+            let _ = document_preview(abs, "big.docx", &cache);
+        }
+        let cached = began.elapsed();
+        let began = std::time::Instant::now();
+        for _ in 0..50 {
+            let _ = documents::preview(abs, "big.docx");
+        }
+        let fresh = began.elapsed();
+        let ratio = fresh.as_secs_f64() / cached.as_secs_f64().max(f64::EPSILON);
+        eprintln!("50 cached previews: {cached:?}; 50 fresh previews: {fresh:?}; {ratio:.1}x cheaper");
+        assert!(ratio >= 10.0, "the cache must save at least an order of magnitude: {ratio:.1}x");
     }
 }
