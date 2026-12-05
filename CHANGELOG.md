@@ -10,6 +10,29 @@ may change capability identifiers where the design was wrong.
 
 ---
 
+## [0.45.6] - 2026-12-05 - A picture, an archive, and the way back
+
+### Added
+
+- **Project Files knows what is not text.** A zip, executable, PDF, office document, media file, database
+  or font is shown as a binary file with its size and the system-viewer action, instead of being sent
+  through the text reader and printed as noise. A known non-text extension is enough; for the rest, a
+  NUL byte or invalid UTF-8 in the first block is the evidence. Edit is not offered for a binary file,
+  because saving it as text would corrupt it.
+- **The file header is a path you can walk.** Every folder above the open file is a crumb; pressing one
+  closes the file and opens that folder in the tree. Both separators are accepted, so a path from a
+  capability and a path from a person read the same, and a Unicode folder name is one crumb.
+
+### Tests
+
+- Binary classification by extension and by bytes, including an empty file (text), a NUL sample and an
+  invalid UTF-8 sample. Crumb ancestry for `/`, `\`, a single file and a Unicode path.
+- Diffs are total over generated text: `diff::parse` and `diff::between` never panic and never emit an
+  empty hunk, over 2,000 generated pairs. Terminal clipping is character-safe and never passes a
+  control character, over 2,000 generated strings.
+
+---
+
 ## [0.45.5] - 2026-12-05 - A mark is drawn under the words
 
 ### Fixed

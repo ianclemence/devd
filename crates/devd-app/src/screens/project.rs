@@ -1277,6 +1277,151 @@ fn image_bytes(abs: &str, rel: &str) -> bool {
     }
 }
 
+/// Formats that are never text, even when the first block happens to be valid
+/// UTF-8. A zip or an executable is not a file to open in the editor.
+fn is_binary(rel: &str) -> bool {
+    let name = rel.rsplit(['/', '\\']).next().unwrap_or(rel);
+    let extension = name.rsplit('.').next().unwrap_or("").to_lowercase();
+    matches!(
+        extension.as_str(),
+        "zip" | "7z" | "rar" | "tar" | "gz" | "tgz" | "bz2" | "xz" | "zst"
+            | "exe" | "dll" | "so" | "dylib" | "bin" | "wasm" | "class" | "jar"
+            | "pdf" | "doc" | "docx" | "xls" | "xlsx" | "ppt" | "pptx" | "odt"
+            | "mp3" | "wav" | "flac" | "ogg" | "m4a" | "mp4" | "webm" | "mov" | "avi"
+            | "sqlite" | "db" | "woff" | "woff2" | "ttf" | "otf"
+    )
+}
+
+/// Whether the first block looks like binary. A NUL byte or bytes that are not
+/// UTF-8 are the two things a text reader cannot represent. An empty file is
+/// text: there is nothing in it to corrupt.
+fn binary_bytes(abs: &str) -> bool {
+    let Ok(bytes) = std::fs::File::open(abs).and_then(|file| {
+        let mut head = Vec::with_capacity(4096);
+        file.take(4096).read_to_end(&mut head).map(|_| head)
+    }) else {
+        return false;
+    };
+    !bytes.is_empty()
+        && (bytes.contains(&0) || std::str::from_utf8(&bytes).is_err())
+}
+
+/// The ancestors of a file path, each from the project root. Both separators
+/// are accepted because a capability may hand back either.
+fn crumb_paths(rel: &str) -> Vec<String> {
+    let parts: Vec<&str> = rel
+        .split(['/', '\\'])
+        .filter(|part| !part.is_empty())
+        .collect();
+    (0..parts.len()).map(|n| parts[..=n].join("/")).collect()
+}
+
+/// The path of the open file as the folders above it, each one a door back to
+/// that folder in the tree. The file itself is the last, unclickable crumb.
+fn breadcrumbs(dir: &str, rel: &str, cx: &mut Context<Shell>) -> Div {
+    let t = theme(cx).clone();
+    let mut row = div()
+        .flex()
+        .flex_1()
+        .items_center()
+        .gap(px(2.0))
+        .min_w_0()
+        .overflow_hidden()
+        .font_family(mono())
+        .text_size(px(size::TEXT_SM));
+    let hover = t.hover;
+    let root = leaf(dir).to_string();
+    row = row.child(
+        div()
+            .id(ui::nid("crumb.root", 0))
+            .px(px(4.0))
+            .rounded(px(size::RADIUS_S))
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover))
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.project_ui.file = None;
+                cx.notify();
+            }))
+            .child(root),
+    );
+    let crumbs = crumb_paths(rel);
+    let Some((file, folders)) = crumbs.split_last() else {
+        return row;
+    };
+    for (n, folder) in folders.iter().enumerate() {
+        let folder = folder.clone();
+        let opened = folder.clone();
+        row = row
+            .child(div().text_color(t.faint).child("›"))
+            .child(
+                div()
+                    .id(ui::nid("crumb.folder", n))
+                    .px(px(4.0))
+                    .rounded(px(size::RADIUS_S))
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hover))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.project_ui.file = None;
+                        this.project_ui.open.insert(opened.clone());
+                        cx.notify();
+                    }))
+                    .child(ui::Clip::tail(
+                        folder.rsplit('/').next().unwrap_or(folder.as_str()).to_string(),
+                    )),
+            );
+    }
+    row.child(div().text_color(t.faint).child("›"))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_color(t.text)
+                .child(ui::Clip::tail(
+                    file.rsplit('/').next().unwrap_or(file.as_str()).to_string(),
+                )),
+        )
+}
+
+/// A binary file as the window describes it: what it is compared with its name,
+/// how large it is, and how to open it. The text reader is not asked, so a large
+/// archive is not decoded into the transcript.
+fn binary_view(dir: &str, rel: &str, cx: &mut Context<Shell>) -> Div {
+    let t = theme(cx).clone();
+    let abs = join(dir, rel);
+    let bytes = std::fs::metadata(&abs).map(|m| m.len()).unwrap_or(0);
+    let size_word = if bytes >= 1024 * 1024 {
+        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+    } else if bytes >= 1024 {
+        format!("{:.1} KB", bytes as f64 / 1024.0)
+    } else {
+        format!("{bytes} B")
+    };
+    div()
+        .flex_1()
+        .min_h_0()
+        .p(px(24.0))
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(px(10.0))
+        .bg(t.code)
+        .child(ui::icon("file", 30.0, t.faint))
+        .child(div().text_size(px(size::TEXT_MD)).text_color(t.text).child("Binary file"))
+        .child(
+            div()
+                .text_size(px(size::TEXT_SM))
+                .text_color(t.muted)
+                .child(ui::Clip::tail(rel.to_string())),
+        )
+        .child(
+            div()
+                .text_size(px(size::TEXT_XS))
+                .text_color(t.faint)
+                .child(format!("{size_word} · open it with the system viewer")),
+        )
+}
+
 /// A picture as the window draws it, with the facts a person needs to trust it:
 /// the path and the size on disk. The bytes are read by GPUI's loader, never by
 /// the text reader, so a photograph is not reported as a file that "is not
@@ -1386,6 +1531,7 @@ fn file_view(dir: &str, rel: &str, view: &ProjectView, cx: &mut Context<Shell>) 
     // Read the header once: the same answer decides whether the file is drawn as
     // a picture, whether Edit is offered, and whether the text reader is asked.
     let picture = is_image(rel) && image_bytes(&abs, rel);
+    let binary = !picture && (is_binary(rel) || binary_bytes(&abs));
     let toggle = markdown.then(|| {
         Button::new(
             "file.source",
@@ -1397,10 +1543,11 @@ fn file_view(dir: &str, rel: &str, view: &ProjectView, cx: &mut Context<Shell>) 
             cx.notify();
         }))
     });
-    // A picture is not edited as text: the editor would show its bytes and a save
-    // would corrupt it. The file actions still offer Rename, Delete and the system
-    // viewer; a person who wants to edit an image uses an image editor.
-    let edit = (!picture).then(|| {
+    // A picture or an archive is not edited as text: the editor would show its
+    // bytes and a save would corrupt it. The file actions still offer Rename,
+    // Delete and the system viewer; a person who wants to edit an image uses an
+    // image editor.
+    let edit = (!picture && !binary).then(|| {
         let key = rel.to_string();
         Button::new("file.edit", "Edit")
             .icon("file")
@@ -1420,14 +1567,7 @@ fn file_view(dir: &str, rel: &str, view: &ProjectView, cx: &mut Context<Shell>) 
         .border_b_1()
         .border_color(t.line)
         .child(ui::icon("file", 14.0, t.faint))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .font_family(mono())
-                .text_size(px(size::TEXT_SM))
-                .child(ui::Clip::tail(rel.to_string())),
-        )
+        .child(breadcrumbs(dir, rel, cx))
         .children(toggle)
         .children(edit)
         .child(file_actions(dir, rel, cx));
@@ -1442,6 +1582,9 @@ fn file_view(dir: &str, rel: &str, view: &ProjectView, cx: &mut Context<Shell>) 
     // the transcript on binary noise.
     if picture {
         return div().child(head).child(image_view(dir, rel, cx));
+    }
+    if binary {
+        return div().child(head).child(binary_view(dir, rel, cx));
     }
     let snap = read_call(
         cx,
@@ -3117,6 +3260,42 @@ mod tests {
             None
         );
         assert_eq!(ui.looking_at(&Route::Home), (None, None, None));
+    }
+
+    #[test]
+    fn binary_files_are_not_offered_to_the_text_reader() {
+        for name in ["a.zip", "setup.exe", "manual.pdf", "photo.mp4", "font.woff2"] {
+            assert!(is_binary(name), "{name} is binary");
+        }
+        for name in ["main.rs", "README.md", "notes.txt", "data.json"] {
+            assert!(!is_binary(name), "{name} is text");
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let write = |name: &str, bytes: &[u8]| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, bytes).unwrap();
+            path.to_string_lossy().to_string()
+        };
+        assert!(binary_bytes(&write("nul.bin", b"abc\0def")));
+        assert!(binary_bytes(&write("bad.bin", &[0xff, 0xfe, 0xfd])));
+        assert!(!binary_bytes(&write("plain.txt", b"hello")));
+        assert!(!binary_bytes(&write("empty.txt", b"")));
+    }
+
+    #[test]
+    fn every_crumb_is_an_ancestor_of_the_file() {
+        let expected = vec![
+            "src".to_string(),
+            "src/ui".to_string(),
+            "src/ui/Button.tsx".to_string(),
+        ];
+        assert_eq!(crumb_paths("src/ui/Button.tsx"), expected.clone());
+        assert_eq!(crumb_paths("src\\ui\\Button.tsx"), expected);
+        assert_eq!(crumb_paths("README.md"), vec!["README.md".to_string()]);
+        assert!(crumb_paths("").is_empty());
+        // The last crumb is the file, never a folder to open.
+        let crumbs = crumb_paths("café/日本語.rs");
+        assert_eq!(crumbs.last(), Some(&"café/日本語.rs".to_string()));
     }
 
     #[test]
