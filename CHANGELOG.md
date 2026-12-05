@@ -10,6 +10,23 @@ may change capability identifiers where the design was wrong.
 
 ---
 
+## [0.45.9] - 2026-12-05 - Touch the device
+
+### Added
+
+- **The Device pane takes a tap.** Pressing the picture sends one tap at the point under the pointer,
+  mapped through the letterboxed image to the device's own pixels. Margins outside the picture are not
+  taps. The pane still does not send text or keys.
+- **`device.tap`** runs a fixed `adb shell input tap x y`; like `device.screenshot` it is person-only and
+  never an agent's.
+
+### Tests
+
+- A point in the letterbox margin is refused; the centre and the scaled point map to the expected device
+  pixel; a missing bounds rectangle is not a tap.
+
+---
+
 ## [0.45.8] - 2026-12-05 - The device beside the conversation
 
 ### Added

@@ -216,6 +216,16 @@ struct DeviceShot {
 }
 
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
+struct DeviceTap {
+    /// Serial from `toolchain.devices`.
+    serial: String,
+    /// X in the device's own pixels.
+    x: u32,
+    /// Y in the device's own pixels.
+    y: u32,
+}
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
 struct ToolArgs {
     /// Tool id from toolchain.list.
     tool: String,
@@ -1590,6 +1600,56 @@ pub fn register(reg: &mut Registry) -> Result<()> {
             Ok(Outcome::with_data(
                 format!("captured {} bytes", bytes.len()),
                 json!({"path": path, "bytes": bytes.len(), "serial": a.serial}),
+            ))
+        },
+    )?;
+
+    reg.define::<DeviceTap>("device.tap", "Tap an Android device")
+    .description("Sends one tap at a point in the device's own pixels, through adb. This is a person's input to their own phone or emulator, so only a person can call it; an agent cannot drive a device screen. No text or key events are sent.")
+    .tier(Tier::Exec)
+    .effect(Effect::Process)
+    .human_only()
+    .dry_run()
+    .idempotent()
+    .handlers(
+        |_, a| read_plan("device.tap", format!("tap {} at {},{}", a.serial, a.x, a.y)),
+        |ctx, a| {
+            let r = stacks(ctx);
+            let adb = r.tool("adb").map(|t| t.probe(&toolchain::managed_dirs(ctx)));
+            if !adb.as_ref().map(|a| a.installed).unwrap_or(false) {
+                return Err(DevdError::conflict("adb is not installed; install it with toolchain.install { tool: \"adb\" }"));
+            }
+            let res = exec::run_streaming(
+                &exec::RunSpec {
+                    argv: vec![
+                        "adb".into(),
+                        "-s".into(),
+                        a.serial.clone(),
+                        "shell".into(),
+                        "input".into(),
+                        "tap".into(),
+                        a.x.to_string(),
+                        a.y.to_string(),
+                    ],
+                    cwd: std::env::temp_dir(),
+                    env: vec![],
+                    extra_path: toolchain::managed_dirs(ctx),
+                    timeout: Some(std::time::Duration::from_secs(20)),
+                },
+                &AtomicBool::new(false),
+                None,
+                &mut |_| {},
+            )?;
+            if !res.ok {
+                return Err(DevdError::invalid(format!(
+                    "adb could not tap {}: {}",
+                    a.serial,
+                    res.tail.last().cloned().unwrap_or_else(|| "no output".into())
+                )));
+            }
+            Ok(Outcome::with_data(
+                format!("tapped {},{}", a.x, a.y),
+                json!({"serial": a.serial, "x": a.x, "y": a.y}),
             ))
         },
     )?;
