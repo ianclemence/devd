@@ -12,7 +12,7 @@ devd's permission tiers, approvals and audit trail.
 |---|---|---|---|
 | Conversation | streamed turns, tool blocks, queued edits, handoff compaction | the same loop, live turns, queued messages, chapters | retained |
 | File explorer | tree, breadcrumbs, search, drag to mention | tree, open folders, file search, mention from the composer | retained |
-| File preview | source, Markdown, images, PDF, Office, EPUB, audio, video, fonts, CSV | source and Markdown; other files fell through to the text reader | **images are drawn** (PNG, JPEG, GIF, WebP, BMP, TIFF, SVG) and **binary files are named as binary** with their size and the system-viewer action |
+| File preview | source, Markdown, images, PDF, Office, EPUB, audio, video, fonts, CSV | source and Markdown; other files fell through to the text reader | **images are drawn** (PNG, JPEG, GIF, WebP, BMP, TIFF, SVG), **Word/OpenDocument/PowerPoint/Excel/EPUB show their text**, and other binary files are named as binary with their size and the system-viewer action |
 | Diffs | per-file unified view, file tree, review annotations | per-file unified diff, staged/unstaged, read marks | retained |
 | Preview | web preview, local server discovery, device stream | Browser pane over a real browser, device-testing pack | retained |
 | Terminal | tabs, links, split | tabs, split, a real PTY | retained |
@@ -30,8 +30,10 @@ the text reader is not asked for binary content, and the Edit action is not offe
 for a picture. A zip, executable, PDF, office document, media file, database or
 font is named as binary with its size and the system-viewer action; a NUL byte or
 invalid UTF-8 in the first block catches the formats the extension list does not
-know. The file header is also a breadcrumb trail: every ancestor folder is a
-button back to that folder in the tree.
+know. A Word, OpenDocument, PowerPoint, Excel or EPUB file is a zip, so its text
+is read out of the archive and drawn as a document preview; the format's layout is
+not imitated. The file header is also a breadcrumb trail: every ancestor folder is
+a button back to that folder in the tree.
 
 The comparison also confirmed what not to add: devd already has the file tree,
 the Markdown preview, the diff review, the Browser pane, the terminal, the
@@ -40,9 +42,10 @@ would be the drift the architecture avoids.
 
 ## Not ported, and why
 
-* **PDF, Office, EPUB and font previews.** These need large third-party renderers
-  (PDF layout, OpenXML, EPUB packaging, font shaping) and a binary-read worker.
-  They are a product of their own; the file still opens in the system viewer.
+* **PDF and font previews.** A PDF needs a layout engine and a font needs a shaper;
+  devd has neither, so they stay binary files with the system-viewer action. Office
+  and EPUB are zips of text and are previewed by reading that text (0.45.7); the PDF
+  renderer is still the missing one.
 * **Device stream canvas.** T3 draws a phone or emulator into a canvas. devd has
   the `mobile` pack and the `device-testing` skill, which reach the same device
   through its own tool server; a second screen for it would not be the same

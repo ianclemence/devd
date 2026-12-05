@@ -30,7 +30,7 @@ use crate::shell::Shell;
 use crate::state::devd;
 use crate::theme::{Tone, mono, size, theme};
 use crate::ui::input::{InputEvent, TextInput};
-use crate::ui::{self, Button, ButtonKind, card, page_head, pill, rule};
+use crate::ui::{self, Button, ButtonKind, card, documents, page_head, pill, rule};
 
 /// How many lines of a file are read at first, and how many more each "Show more" adds.
 const FILE_PAGE: usize = 400;
@@ -1422,6 +1422,67 @@ fn binary_view(dir: &str, rel: &str, cx: &mut Context<Shell>) -> Div {
         )
 }
 
+/// A document's text, drawn with the same Markdown component as a reply. The
+/// archive's formatting is not reproduced; the words are, and a line saying
+/// what kind of document it is and whether the preview was shortened.
+fn document_view(document: documents::Preview, cx: &mut Context<Shell>) -> Div {
+    let t = theme(cx).clone();
+    let blocks = devd_app_core::markdown::parse(&document.text);
+    let body: AnyElement = if document.text.trim().is_empty() {
+        ui::empty(
+            "file",
+            "No text found",
+            "The document opened, but its text is empty or in a part this preview does not read.",
+            cx,
+        )
+        .into_any_element()
+    } else {
+        ui::markdown::document("file.document", &blocks, cx).into_any_element()
+    };
+    div()
+        .flex_1()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .px(px(14.0))
+                .py(px(8.0))
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .border_b_1()
+                .border_color(t.line)
+                .child(
+                    div()
+                        .text_size(px(size::TEXT_XS))
+                        .text_color(t.faint)
+                        .child(document.kind.to_uppercase()),
+                )
+                .children(document.truncated.then(|| {
+                    div()
+                        .text_size(px(size::TEXT_XS))
+                        .text_color(t.warn)
+                        .child("Preview shortened · open the file for the rest")
+                })),
+        )
+        .child(
+            div()
+                .id("file.document")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .px(px(28.0))
+                .py(px(20.0))
+                .child(
+                    div()
+                        .max_w(px(760.0))
+                        .text_size(px(size::TEXT_MD))
+                        .child(body),
+                ),
+        )
+}
+
 /// A picture as the window draws it, with the facts a person needs to trust it:
 /// the path and the size on disk. The bytes are read by GPUI's loader, never by
 /// the text reader, so a photograph is not reported as a file that "is not
@@ -1531,7 +1592,8 @@ fn file_view(dir: &str, rel: &str, view: &ProjectView, cx: &mut Context<Shell>) 
     // Read the header once: the same answer decides whether the file is drawn as
     // a picture, whether Edit is offered, and whether the text reader is asked.
     let picture = is_image(rel) && image_bytes(&abs, rel);
-    let binary = !picture && (is_binary(rel) || binary_bytes(&abs));
+    let document = (!picture).then(|| documents::preview(&abs, rel)).flatten();
+    let binary = document.is_none() && !picture && (is_binary(rel) || binary_bytes(&abs));
     let toggle = markdown.then(|| {
         Button::new(
             "file.source",
@@ -1547,7 +1609,7 @@ fn file_view(dir: &str, rel: &str, view: &ProjectView, cx: &mut Context<Shell>) 
     // bytes and a save would corrupt it. The file actions still offer Rename,
     // Delete and the system viewer; a person who wants to edit an image uses an
     // image editor.
-    let edit = (!picture && !binary).then(|| {
+    let edit = (!picture && !binary && document.is_none()).then(|| {
         let key = rel.to_string();
         Button::new("file.edit", "Edit")
             .icon("file")
@@ -1582,6 +1644,9 @@ fn file_view(dir: &str, rel: &str, view: &ProjectView, cx: &mut Context<Shell>) 
     // the transcript on binary noise.
     if picture {
         return div().child(head).child(image_view(dir, rel, cx));
+    }
+    if let Some(document) = document {
+        return div().child(head).child(document_view(document, cx));
     }
     if binary {
         return div().child(head).child(binary_view(dir, rel, cx));
