@@ -2006,6 +2006,7 @@ impl Render for Shell {
             // The browser and the terminal are panes of the assistant's screen.
             match wanted.trim_matches('/') {
                 "browser" => self.pane.show(screens::pane::Tab::Browser),
+                "device" => self.pane.show(screens::pane::Tab::Device),
                 "terminal" => self.pane.show(screens::pane::Tab::Terminal),
                 _ => {}
             }

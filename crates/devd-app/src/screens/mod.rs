@@ -8,6 +8,7 @@ mod appearance_tests;
 pub mod assistant;
 pub mod browser;
 pub mod compose;
+pub mod device;
 pub mod genui_actions;
 pub mod home;
 pub mod intelligence;

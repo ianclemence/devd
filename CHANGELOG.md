@@ -10,6 +10,27 @@ may change capability identifiers where the design was wrong.
 
 ---
 
+## [0.45.8] - 2026-12-05 - The device beside the conversation
+
+### Added
+
+- **A Device pane in the Assistant.** With an Android phone or emulator connected, the pane shows the
+  screen and keeps refreshing while it is open, so a change can be watched as it happens. It uses the
+  serials from `toolchain.devices`; with no usable device it says how to connect one.
+- **`device.screenshot`** captures the screen through `adb`, stores one PNG in devd's uploads and
+  returns its path. It is a person-only capability (never an agent's), because a phone's screen is a
+  person's screen. It runs a fixed command, writes only the upload, and refuses anything that is not a
+  PNG or is larger than 32 MB.
+- The pane is a view, not a remote control: it does not send taps or keys to the device.
+
+### Tests
+
+- The screenshot file name cannot leave its folder: a serial with `/`, `\` or `..` becomes a safe name,
+  an empty serial still names a file, and the suffix keeps two devices apart.
+- A generated PNG becomes a picture the GPU draws; bytes that are not a PNG are refused.
+
+---
+
 ## [0.45.7] - 2026-12-05 - The words inside the document
 
 ### Added
