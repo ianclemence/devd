@@ -10,6 +10,24 @@ may change capability identifiers where the design was wrong.
 
 ---
 
+## [0.45.16] - 2026-12-06 - A document preview is read once per file version
+
+### Changed
+
+- **A repaint no longer re-reads the open document.** The Files viewer keeps the last Word,
+  OpenDocument, PowerPoint, Excel, EPUB or PDF preview in the project state, keyed by the file path plus
+  its size and modification time. A cursor blink, a sync beat or a scroll reuses it; a changed file is
+  read again. Measured on a 600 KB `.docx` in a debug build: 50 fresh previews took **14.67 s**, 50
+  cache hits took **1.94 ms**, a **7,562×** difference for the work that was repeated on every repaint.
+
+### Tests
+
+- Deterministic: the same path and file version reuses the preview, a changed size or modification time
+  reads again, and another path is another key.
+- Timing probe (`--ignored --nocapture`): the ratio above.
+
+---
+
 ## [0.45.15] - 2026-12-06 - A merge keeps the side nobody touched
 
 ### Tests
