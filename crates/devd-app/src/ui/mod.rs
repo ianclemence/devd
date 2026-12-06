@@ -17,6 +17,7 @@ pub mod input;
 pub mod links;
 pub mod markdown;
 pub mod motion;
+pub mod table;
 
 use std::time::Duration;
 
