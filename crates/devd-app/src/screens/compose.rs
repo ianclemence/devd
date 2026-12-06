@@ -11,13 +11,17 @@
 //! to that member" (its prompt says so), so the same words work typed by hand,
 //! pasted, or sent by an agent over the API.
 
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
+use devd_app_core::annotate::{self, Mark, Point, Tool};
 use devd_app_core::nav::Route;
 use devd_app_core::sync::Mutation;
 use gpui::{
-    AnyElement, ClickEvent, Context, FontWeight, MouseButton, PathPromptOptions, deferred, div,
-    prelude::*, px, relative,
+    AnyElement, Bounds, ClickEvent, Context, FontWeight, Hsla, MouseButton, Pixels,
+    PathPromptOptions, Window, canvas, deferred, div, fill, point, prelude::*, px, relative,
+    size as gpui_size,
 };
 use serde_json::{json, Value};
 
@@ -80,7 +84,7 @@ pub fn level(effort: Option<&str>) -> Option<&'static str> {
 }
 
 /// What the message box has chosen, beyond its text.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct Compose {
     /// The popover that is open.
     pub open: Open,
@@ -95,6 +99,9 @@ pub struct Compose {
     pub model: Option<(String, String)>,
     /// Files and folders attached to the next message.
     pub files: Vec<PathBuf>,
+    /// The picture being drawn on, if one is: the panel replaces the text box
+    /// while it is open, so nothing around it moves.
+    pub annotating: Option<Annotating>,
     /// The highlighted row of the `/` or `@` menu.
     pub selected: usize,
     /// The popover a press outside it just closed, and when: the same press lands on the button that opened it.
@@ -120,6 +127,48 @@ impl Compose {
             which
         };
     }
+}
+
+/// A decoded picture and its own size, so a mark can be stored in its pixels.
+#[derive(Clone)]
+struct Picture {
+    image: std::sync::Arc<gpui::RenderImage>,
+    width: u32,
+    height: u32,
+}
+
+/// Drawing on a picture before it is attached.
+pub struct Annotating {
+    /// The file the picture came from.
+    source: PathBuf,
+    name: String,
+    width: u32,
+    height: u32,
+    image: std::sync::Arc<gpui::RenderImage>,
+    /// Committed marks, in image pixels.
+    marks: Vec<Mark>,
+    /// The arrow being dragged, or the stroke still arriving.
+    live: Option<Mark>,
+    tool: Tool,
+    color: [u8; 3],
+    /// Where the picture was drawn, measured during prepaint.
+    bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    dragging: bool,
+    error: Option<String>,
+}
+
+/// The inks a mark may use. The first is a blue that reads on a light and a
+/// dark picture; the last two are for the ones it does not.
+const INKS: &[[u8; 3]] = &[
+    [37, 99, 235],
+    [239, 68, 68],
+    [34, 197, 94],
+    [255, 255, 255],
+    [0, 0, 0],
+];
+
+fn ink_color(rgb: [u8; 3]) -> Hsla {
+    gpui::rgb((u32::from(rgb[0]) << 16) | (u32::from(rgb[1]) << 8) | u32::from(rgb[2])).into()
 }
 
 /// A popover that closes when the window is pressed anywhere outside it.
@@ -784,7 +833,10 @@ pub fn view(
         );
         let chip = match preview(file) {
             Some(picture) => {
-                let open = file.clone();
+                // Pressing the picture draws on it; the file itself is still one
+                // click away in the project's Files view.
+                let source = file.clone();
+                let drawing = picture.clone();
                 div()
                     .w(px(74.0))
                     .rounded(px(size::RADIUS))
@@ -796,6 +848,7 @@ pub fn view(
                     .flex_col()
                     .child(
                         div()
+                            .relative()
                             .w_full()
                             .h(px(56.0))
                             .flex()
@@ -803,10 +856,42 @@ pub fn view(
                             .justify_center()
                             .bg(t.bg)
                             .cursor_pointer()
-                            .on_mouse_down(MouseButton::Left, cx.listener(move |_this, _: &gpui::MouseDownEvent, _, cx| {
-                                cx.open_with_system(&open);
+                            .on_mouse_down(MouseButton::Left, cx.listener(move |this, _: &gpui::MouseDownEvent, _, cx| {
+                                let name = source
+                                    .file_name()
+                                    .map(|name| name.to_string_lossy().to_string())
+                                    .unwrap_or_default();
+                                held(this).annotating = Some(Annotating {
+                                    source: source.clone(),
+                                    name,
+                                    width: drawing.width,
+                                    height: drawing.height,
+                                    image: drawing.image.clone(),
+                                    marks: Vec::new(),
+                                    live: None,
+                                    tool: Tool::Draw,
+                                    color: INKS[0],
+                                    bounds: Rc::new(Cell::new(None)),
+                                    dragging: false,
+                                    error: None,
+                                });
+                                cx.notify();
                             }))
-                            .child(gpui::img(gpui::ImageSource::Render(picture)).size_full().object_fit(gpui::ObjectFit::Contain)),
+                            .child(
+                                gpui::img(gpui::ImageSource::Render(picture.image))
+                                    .size_full()
+                                    .object_fit(gpui::ObjectFit::Contain),
+                            )
+                            .child(
+                                div()
+                                    .absolute()
+                                    .right(px(3.0))
+                                    .bottom(px(3.0))
+                                    .p(px(2.0))
+                                    .rounded(px(4.0))
+                                    .bg(t.raised)
+                                    .child(ui::icon("pen", 11.0, t.text)),
+                            ),
                     )
                     .child(
                         div()
@@ -855,6 +940,9 @@ pub fn view(
         .line_height(px(22.0));
     if !compose.files.is_empty() {
         boxed = boxed.child(div().px(px(4.0)).child(files));
+    }
+    if let Some(annotating) = &compose.annotating {
+        boxed = boxed.child(annotation_panel(annotating, screen, cx));
     }
     let plus = Button::icon_only("compose.plus", "plus").on_click(cx.listener(
         |this, _: &ClickEvent, _, cx| {
@@ -1094,15 +1182,456 @@ impl Shell {
     }
 }
 
+/// The box of the screen the panel belongs to, not whichever composer is in front.
+fn compose_at(shell: &mut Shell, screen: crate::shell::ComposerScreen) -> &mut Compose {
+    shell.compose_of(screen)
+}
+
+/// The picture as the panel draws it: a header, the tools, the picture and its
+/// marks. While this is open the text box waits; nothing around it moves.
+fn annotation_panel(
+    anim: &Annotating,
+    screen: crate::shell::ComposerScreen,
+    cx: &mut Context<Shell>,
+) -> gpui::Div {
+    let t = theme(cx).clone();
+    let marked = anim.marks.clone();
+    let live = anim.live.clone();
+    let (iw, ih) = (anim.width, anim.height);
+    let measured = anim.bounds.clone();
+
+    let tool = |id: &'static str, label: &'static str, wanted: Tool, cx: &mut Context<Shell>| {
+        Button::new(id, label)
+            .kind(if anim.tool == wanted {
+                ButtonKind::Secondary
+            } else {
+                ButtonKind::Ghost
+            })
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                if let Some(anim) = compose_at(this, screen).annotating.as_mut() {
+                    anim.tool = wanted;
+                }
+                cx.notify();
+            }))
+    };
+    let mut toolbar = div()
+        .flex()
+        .items_center()
+        .gap(px(6.0))
+        .child(tool("annotate.draw", "Draw", Tool::Draw, cx))
+        .child(tool("annotate.arrow", "Arrow", Tool::Arrow, cx));
+    for (n, ink) in INKS.iter().enumerate() {
+        let selected = anim.color == *ink;
+        toolbar = toolbar.child(
+            div()
+                .id(ui::nid("annotate.ink", n))
+                .w(px(18.0))
+                .h(px(18.0))
+                .rounded_full()
+                .bg(ink_color(*ink))
+                .border_2()
+                .border_color(if selected { t.text } else { t.line })
+                .cursor_pointer()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _: &gpui::MouseDownEvent, _, cx| {
+                        if let Some(anim) = compose_at(this, screen).annotating.as_mut() {
+                            anim.color = *ink;
+                        }
+                        cx.notify();
+                    }),
+                ),
+        );
+    }
+    toolbar = toolbar
+        .child(div().flex_1())
+        .child(
+            Button::new("annotate.undo", "Undo")
+                .kind(ButtonKind::Ghost)
+                .disabled(anim.marks.is_empty())
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    if let Some(anim) = compose_at(this, screen).annotating.as_mut() {
+                        anim.marks.pop();
+                    }
+                    cx.notify();
+                })),
+        )
+        .child(
+            Button::new("annotate.clear", "Clear")
+                .kind(ButtonKind::Ghost)
+                .disabled(anim.marks.is_empty())
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    if let Some(anim) = compose_at(this, screen).annotating.as_mut() {
+                        anim.marks.clear();
+                    }
+                    cx.notify();
+                })),
+        )
+        .child(
+            Button::new("annotate.cancel", "Cancel")
+                .kind(ButtonKind::Ghost)
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    compose_at(this, screen).annotating = None;
+                    cx.notify();
+                })),
+        )
+        .child(
+            Button::new("annotate.save", "Attach")
+                .kind(ButtonKind::Primary)
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    save_annotation(this, screen, cx);
+                })),
+        );
+
+    let surface = div()
+        .relative()
+        .w_full()
+        .h(px(420.0))
+        .rounded(px(size::RADIUS))
+        .overflow_hidden()
+        .border_1()
+        .border_color(t.line)
+        .bg(t.bg)
+        .child(
+            gpui::img(gpui::ImageSource::Render(anim.image.clone()))
+                .size_full()
+                .object_fit(gpui::ObjectFit::Contain),
+        )
+        .child(
+            canvas(
+                move |bounds, _, _| measured.set(Some(bounds)),
+                move |bounds, _, window, _| {
+                    let fitted = annotate::fit(
+                        f32::from(bounds.size.width),
+                        f32::from(bounds.size.height),
+                        iw,
+                        ih,
+                    );
+                    for mark in marked.iter().chain(live.iter()) {
+                        paint_mark(window, bounds, &fitted, (iw, ih), mark);
+                    }
+                },
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full(),
+        )
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                annotation_start(this, screen, ev.position, cx);
+            }),
+        )
+        .on_mouse_move(
+            cx.listener(move |this, ev: &gpui::MouseMoveEvent, _, cx| {
+                annotation_move(this, screen, ev.position, ev.pressed_button, cx);
+            }),
+        )
+        .on_mouse_up(
+            MouseButton::Left,
+            cx.listener(move |this, _: &gpui::MouseUpEvent, _, cx| {
+                annotation_end(this, screen, cx);
+            }),
+        )
+        .on_mouse_up_out(
+            MouseButton::Left,
+            cx.listener(move |this, _: &gpui::MouseUpEvent, _, cx| {
+                annotation_end(this, screen, cx);
+            }),
+        );
+
+    let note = anim.error.clone().map(|why| {
+        div()
+            .px(px(4.0))
+            .text_size(px(size::TEXT_XS))
+            .text_color(t.danger)
+            .child(why)
+    });
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(8.0))
+        .p(px(6.0))
+        .rounded(px(size::RADIUS))
+        .bg(t.surface)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(px(size::TEXT_SM))
+                        .text_color(t.text)
+                        .child(format!("Draw on {}", anim.name)),
+                )
+                .child(
+                    div()
+                        .text_size(px(size::TEXT_XS))
+                        .text_color(t.faint)
+                        .child("Marks are saved into the attached picture. The original is not changed."),
+                ),
+        )
+        .child(toolbar)
+        .child(surface)
+        .children(note)
+}
+
+/// The pointer in the picture's own pixels, and the fit that put it there.
+fn annotation_point(
+    anim: &Annotating,
+    position: gpui::Point<Pixels>,
+) -> Option<(Point, annotate::Fit)> {
+    let bounds = anim.bounds.get()?;
+    let fitted = annotate::fit(
+        f32::from(bounds.size.width),
+        f32::from(bounds.size.height),
+        anim.width,
+        anim.height,
+    );
+    let point = fitted.to_image(
+        f32::from(position.x - bounds.origin.x),
+        f32::from(position.y - bounds.origin.y),
+    )?;
+    Some((point, fitted))
+}
+
+fn annotation_start(
+    shell: &mut Shell,
+    screen: crate::shell::ComposerScreen,
+    position: gpui::Point<Pixels>,
+    cx: &mut Context<Shell>,
+) {
+    let Some(anim) = compose_at(shell, screen).annotating.as_mut() else {
+        return;
+    };
+    let Some((point, fitted)) = annotation_point(anim, position) else {
+        return;
+    };
+    let width = fitted.width(4.0);
+    match anim.tool {
+        Tool::Draw => anim.marks.push(Mark::Stroke {
+            points: vec![point],
+            width,
+            color: anim.color,
+        }),
+        Tool::Arrow => {
+            anim.live = Some(Mark::Arrow {
+                from: point,
+                to: point,
+                width,
+                color: anim.color,
+            });
+        }
+    }
+    anim.dragging = true;
+    cx.notify();
+}
+
+fn annotation_move(
+    shell: &mut Shell,
+    screen: crate::shell::ComposerScreen,
+    position: gpui::Point<Pixels>,
+    pressed: Option<MouseButton>,
+    cx: &mut Context<Shell>,
+) {
+    let Some(anim) = compose_at(shell, screen).annotating.as_mut() else {
+        return;
+    };
+    if !anim.dragging {
+        return;
+    }
+    if pressed != Some(MouseButton::Left) {
+        anim.dragging = false;
+        return;
+    }
+    let Some((point, fitted)) = annotation_point(anim, position) else {
+        return;
+    };
+    match anim.tool {
+        Tool::Draw => {
+            if let Some(Mark::Stroke { points, .. }) = anim.marks.last_mut() {
+                let last = points.last().copied().unwrap_or(point);
+                // A pixel of travel is enough; anything smaller is the same
+                // point arriving twice.
+                if (point.x - last.x).hypot(point.y - last.y) * fitted.scale >= 1.0 {
+                    points.push(point);
+                }
+            }
+        }
+        Tool::Arrow => {
+            if let Some(Mark::Arrow { to, .. }) = anim.live.as_mut() {
+                *to = point;
+            }
+        }
+    }
+    cx.notify();
+}
+
+fn annotation_end(
+    shell: &mut Shell,
+    screen: crate::shell::ComposerScreen,
+    cx: &mut Context<Shell>,
+) {
+    let Some(anim) = compose_at(shell, screen).annotating.as_mut() else {
+        return;
+    };
+    anim.dragging = false;
+    if let Some(mark @ Mark::Arrow { .. }) = anim.live.take() {
+        anim.marks.push(mark);
+    }
+    cx.notify();
+}
+
+fn paint_mark(
+    window: &mut Window,
+    bounds: Bounds<Pixels>,
+    fitted: &annotate::Fit,
+    image: (u32, u32),
+    mark: &Mark,
+) {
+    let to_view = |p: Point| {
+        let v = fitted.to_view(p);
+        point(bounds.origin.x + px(v.x), bounds.origin.y + px(v.y))
+    };
+    let mut stroke = |from: gpui::Point<Pixels>,
+                      to: gpui::Point<Pixels>,
+                      color: Hsla,
+                      width: f32| {
+        let (dx, dy) = (f32::from(to.x - from.x), f32::from(to.y - from.y));
+        let length = dx.hypot(dy);
+        let step = (width * 0.5).max(1.0);
+        let steps = ((length / step).ceil() as usize).max(1);
+        for n in 0..=steps {
+            let t = n as f32 / steps as f32;
+            let x = from.x + px(dx * t);
+            let y = from.y + px(dy * t);
+            window.paint_quad(
+                fill(
+                    Bounds::new(
+                        point(x - px(width / 2.0), y - px(width / 2.0)),
+                        gpui_size(px(width), px(width)),
+                    ),
+                    color,
+                )
+                .corner_radii(px(width / 2.0)),
+            );
+        }
+    };
+    match mark {
+        Mark::Stroke {
+            points,
+            width,
+            color,
+        } => {
+            let color = ink_color(*color);
+            let width = (width * fitted.scale).max(2.0);
+            if points.len() == 1 {
+                let p = to_view(points[0]);
+                stroke(p, p, color, width);
+            }
+            for pair in points.windows(2) {
+                stroke(to_view(pair[0]), to_view(pair[1]), color, width);
+            }
+        }
+        Mark::Arrow {
+            from,
+            to,
+            width,
+            color,
+        } => {
+            let Some(shape) = annotate::arrow(*from, *to, *width, image.0, image.1) else {
+                return;
+            };
+            let color = ink_color(*color);
+            let width = (width * fitted.scale).max(2.0);
+            stroke(to_view(shape.from), to_view(shape.tip), color, width);
+            stroke(to_view(shape.tip), to_view(shape.left), color, width);
+            stroke(to_view(shape.tip), to_view(shape.right), color, width);
+        }
+    }
+}
+
+/// Draw the marks into the original pixels, write a new PNG under devd's
+/// uploads, and attach that. The original file is never modified.
+fn save_annotation(
+    shell: &mut Shell,
+    screen: crate::shell::ComposerScreen,
+    cx: &mut Context<Shell>,
+) {
+    let Some(anim) = shell.compose_of(screen).annotating.as_ref() else {
+        return;
+    };
+    if anim.marks.is_empty() {
+        shell.compose_of(screen).annotating = None;
+        cx.notify();
+        return;
+    }
+    let source = anim.source.clone();
+    let name = anim.name.clone();
+    let marks = anim.marks.clone();
+    let result = (|| -> Result<PathBuf, String> {
+        let mut pixels = image::open(&source)
+            .map_err(|why| format!("the picture could not be read again: {why}"))?
+            .into_rgba8();
+        let (width, height) = (pixels.width(), pixels.height());
+        annotate::rasterize(pixels.as_mut(), width, height, &marks);
+        let uploads = std::path::Path::new(&devd(cx).conn.home).join("uploads");
+        std::fs::create_dir_all(&uploads)
+            .map_err(|why| format!("devd's uploads folder could not be made: {why}"))?;
+        let stem: String = name
+            .rsplit_once('.')
+            .map(|(stem, _)| stem)
+            .unwrap_or(&name)
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+            .take(48)
+            .collect();
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        let path = uploads.join(format!("annotated-{stem}-{stamp}.png"));
+        image::save_buffer(
+            &path,
+            pixels.as_raw(),
+            pixels.width(),
+            pixels.height(),
+            image::ColorType::Rgba8,
+        )
+        .map_err(|why| format!("the drawing could not be saved: {why}"))?;
+        Ok(path)
+    })();
+    match result {
+        Ok(path) => {
+            let compose = shell.compose_of(screen);
+            // The annotated copy replaces the picture in this message; the
+            // original stays on disk and is not sent a second time.
+            compose.files.retain(|file| file != &source);
+            compose.files.push(path);
+            compose.annotating = None;
+        }
+        Err(why) => {
+            if let Some(anim) = shell.compose_of(screen).annotating.as_mut() {
+                anim.error = Some(why);
+            }
+        }
+    }
+    cx.notify();
+}
+
 /// A picture read from a path, ready to draw.
 ///
 /// Only what really is a picture by its first bytes is decoded, so a file merely named `.png` is
 /// shown as a file rather than as a broken image. Each path is decoded once and kept: a redraw of
 /// the composer must not read and decode the same photograph again.
-fn preview(path: &Path) -> Option<std::sync::Arc<gpui::RenderImage>> {
+fn preview(path: &Path) -> Option<Picture> {
     use std::collections::HashMap;
-    use std::sync::{Arc, Mutex, OnceLock};
-    static SEEN: OnceLock<Mutex<HashMap<std::path::PathBuf, Option<Arc<gpui::RenderImage>>>>> = OnceLock::new();
+    use std::sync::{Mutex, OnceLock};
+    static SEEN: OnceLock<Mutex<HashMap<std::path::PathBuf, Option<Picture>>>> = OnceLock::new();
     let seen = SEEN.get_or_init(|| Mutex::new(HashMap::new()));
     if let Ok(map) = seen.lock()
         && let Some(found) = map.get(path)
@@ -1116,17 +1645,22 @@ fn preview(path: &Path) -> Option<std::sync::Arc<gpui::RenderImage>> {
     found
 }
 
-fn read_picture(path: &Path) -> Option<std::sync::Arc<gpui::RenderImage>> {
+fn read_picture(path: &Path) -> Option<Picture> {
     if !path.is_file() {
         return None;
     }
     let bytes = std::fs::read(path).ok()?;
     // The GPU takes its pixels blue-first, as gpui's own loader gives them.
     let mut rgba = image::load_from_memory(&bytes).ok()?.into_rgba8();
+    let (width, height) = (rgba.width(), rgba.height());
     for pixel in rgba.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
-    Some(std::sync::Arc::new(gpui::RenderImage::new([image::Frame::new(rgba)])))
+    Some(Picture {
+        image: std::sync::Arc::new(gpui::RenderImage::new([image::Frame::new(rgba)])),
+        width,
+        height,
+    })
 }
 
 /// What the box of the screen in front has chosen.
