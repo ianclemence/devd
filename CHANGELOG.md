@@ -10,6 +10,29 @@ may change capability identifiers where the design was wrong.
 
 ---
 
+## [0.45.18] - 2026-12-06 - A spreadsheet export as a table
+
+### Added
+
+- **CSV and TSV files open as a grid in the Files viewer.** The first record is the header, row numbers
+  sit in a quiet first column, and Preview/Source switches between the grid and the raw text.
+- The reader handles quoted fields containing the separator, a doubled quote and line breaks; a byte-order
+  mark and blank lines before the header; LF, CRLF and CR endings; and a semicolon-separated export, which
+  is detected from the first record and shown without the wrong separator splitting every row.
+- **The preview is bounded:** 100 rows, 30 columns and 2,000 characters per cell. A file that goes past a
+  limit, or stops inside a quote, is shown as far as it arrived and says it is a part.
+
+### Tests
+
+- Property: 1,000 generated tables — fields containing commas, semicolons, doubled quotes, line breaks,
+  tabs and non-ASCII text — round-trip through the parser unchanged.
+- Property: 2,000 generated texts never produce more than 100 rows, 30 cells in a row, or 2,000 characters
+  in a cell.
+- An unclosed quote is kept and flagged, a BOM and CRLF are read, semicolon exports are detected, and more
+  rows or columns than the preview shows are cut and flagged.
+
+---
+
 ## [0.45.17] - 2026-12-06 - The shell's rule, the path fence, and one parse per README
 
 ### Changed

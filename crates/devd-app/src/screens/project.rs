@@ -21,6 +21,7 @@ use devd_app_core::nav::Route;
 use devd_app_core::project::{Group, ProjectTab};
 use devd_app_core::surface;
 use devd_app_core::sync::Snapshot;
+use devd_app_core::table as delimited;
 use gpui::{
     AnyElement, ClickEvent, Context, Div, ElementId, Entity, FontWeight, ScrollHandle, Stateful,
     Subscription, Window, div, prelude::*, px,
@@ -33,7 +34,7 @@ use crate::shell::Shell;
 use crate::state::devd;
 use crate::theme::{Tone, mono, size, theme};
 use crate::ui::input::{InputEvent, TextInput};
-use crate::ui::{self, Button, ButtonKind, card, documents, page_head, pill, rule};
+use crate::ui::{self, Button, ButtonKind, card, documents, page_head, pill, rule, table as table_ui};
 
 /// How many lines of a file are read at first, and how many more each "Show more" adds.
 const FILE_PAGE: usize = 400;
@@ -1700,7 +1701,10 @@ fn file_view(dir: &str, rel: &str, view: &ProjectView, cx: &mut Context<Shell>) 
         .then(|| document_preview(&abs, rel, &view.preview))
         .flatten();
     let binary = document.is_none() && !picture && (is_binary(rel) || binary_bytes(&abs));
-    let toggle = markdown.then(|| {
+    // A spreadsheet export is a table, not a wall of commas, unless the person
+    // asked for the source.
+    let tabular = delimited::delimiter_for(rel);
+    let toggle = (markdown || tabular.is_some()).then(|| {
         Button::new(
             "file.source",
             if view.source { "Preview" } else { "Source" },
@@ -1788,6 +1792,51 @@ fn file_view(dir: &str, rel: &str, view: &ProjectView, cx: &mut Context<Shell>) 
     };
     // `fs.read` returns each line as its number, a tab, then the text.
     let content = data["content"].as_str().unwrap_or_default();
+    if let Some(delimiter) = tabular
+        && !view.source
+    {
+        let text: String = content
+            .lines()
+            .map(|line| line.split_once('\t').map(|(_, text)| text).unwrap_or(line))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let table = delimited::parse(&text, delimiter);
+        let note = (table.truncated || data["truncated"] == json!(true)).then(|| {
+            div()
+                .px(px(14.0))
+                .py(px(8.0))
+                .text_size(px(size::TEXT_XS))
+                .text_color(t.warn)
+                .child(format!(
+                    "Showing {} row{}; open the file for the rest.",
+                    table.rows.len(),
+                    if table.rows.len() == 1 { "" } else { "s" }
+                ))
+        });
+        let body: AnyElement = if table.rows.is_empty() {
+            ui::empty(
+                "file.table",
+                "No rows",
+                "The file has no records this preview can read.",
+                cx,
+            )
+            .into_any_element()
+        } else {
+            table_ui::grid(&table, cx).into_any_element()
+        };
+        return div()
+            .child(head)
+            .child(
+                div()
+                    .id("file.table")
+                    .max_h(px(600.0))
+                    .overflow_scroll()
+                    .px(px(14.0))
+                    .py(px(12.0))
+                    .child(body),
+            )
+            .children(note);
+    }
     if markdown && !view.source {
         let source: String = content
             .lines()

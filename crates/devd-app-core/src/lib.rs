@@ -11,6 +11,7 @@
 //! | [`fuzzy`] | Matching and ranking for the command menu and filter boxes |
 //! | [`links`] | The web addresses and files in a text that can be clicked |
 //! | [`markdown`] | Agent replies, parsed into blocks the window draws itself |
+//! | [`table`] | Delimited files read into cells the window draws as a grid |
 //! | [`diff`] | Git's diffs and before/after comparisons, down to the changed word |
 //! | [`motion`] | Springs and curves that can be interrupted mid-flight |
 //! | [`presence`] | Who is where and doing what, derived from devd's own records |
@@ -44,5 +45,6 @@ pub mod spell;
 pub mod status;
 pub mod surface;
 pub mod sync;
+pub mod table;
 pub mod terminal;
 pub mod toolname;
