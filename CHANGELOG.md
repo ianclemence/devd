@@ -10,6 +10,20 @@ may change capability identifiers where the design was wrong.
 
 ---
 
+## [0.45.20] - 2026-12-06 - Erase a mark on a picture
+
+### Added
+
+- **The drawing panel gains Erase.** Tapping a mark removes the topmost one under the pointer, with a few
+  pixels of slack so a thin line is still easy to hit. Tapping empty picture changes nothing.
+
+### Tests
+
+- Unit: the eraser removes exactly the tapped mark and leaves a distant one.
+- Property: 1,000 generated taps on 0–3 random marks remove at most one mark.
+
+---
+
 ## [0.45.19] - 2026-12-06 - Draw on a picture before attaching it
 
 ### Added

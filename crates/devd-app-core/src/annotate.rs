@@ -85,11 +85,13 @@ impl Fit {
     }
 }
 
-/// Which mark a drag makes.
+/// Which mark a gesture makes, or the eraser.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tool {
     Draw,
     Arrow,
+    /// Remove the last mark under the pointer.
+    Erase,
 }
 
 /// One mark on a picture.
@@ -216,6 +218,49 @@ pub fn rasterize(pixels: &mut [u8], width: u32, height: u32, marks: &[Mark]) {
             }
         }
     }
+}
+
+/// Whether the pointer is on a mark: within the width of one of its segments,
+/// with a few pixels of slack so a thin line is still easy to tap.
+pub fn hit(mark: &Mark, point: Point) -> bool {
+    let (points, width) = match mark {
+        Mark::Stroke { points, width, .. } => (points.as_slice(), *width),
+        Mark::Arrow { from, to, width, .. } => {
+            let pair = [*from, *to];
+            return segment_distance(point, pair[0], pair[1])
+                <= (width / 2.0).max(0.5) + 2.0;
+        }
+    };
+    let reach = (width / 2.0).max(0.5) + 2.0;
+    match points {
+        [] => false,
+        [only] => (point.x - only.x).hypot(point.y - only.y) <= reach,
+        _ => points
+            .windows(2)
+            .any(|pair| segment_distance(point, pair[0], pair[1]) <= reach),
+    }
+}
+
+/// Remove the topmost mark under the pointer. Returns whether one was removed;
+/// an eraser tap on empty picture changes nothing.
+pub fn erase(marks: &mut Vec<Mark>, point: Point) -> bool {
+    if let Some(at) = marks.iter().rposition(|mark| hit(mark, point)) {
+        marks.remove(at);
+        true
+    } else {
+        false
+    }
+}
+
+fn segment_distance(point: Point, from: Point, to: Point) -> f32 {
+    let (dx, dy) = (to.x - from.x, to.y - from.y);
+    let length = dx * dx + dy * dy;
+    let t = if length == 0.0 {
+        0.0
+    } else {
+        (((point.x - from.x) * dx + (point.y - from.y) * dy) / length).clamp(0.0, 1.0)
+    };
+    (point.x - (from.x + t * dx)).hypot(point.y - (from.y + t * dy))
 }
 
 /// The smallest and largest image pixels a stroke can touch, as a rectangle.
@@ -385,6 +430,66 @@ mod tests {
                 }
             }
             assert!(touched > 0, "a stroke of width {width} drew nothing");
+        }
+    }
+
+    #[test]
+    fn an_eraser_removes_the_mark_under_it_and_nothing_else() {
+        let mut marks = vec![
+            Mark::Stroke {
+                points: vec![Point::new(10.0, 10.0), Point::new(90.0, 10.0)],
+                width: 4.0,
+                color: [1, 2, 3],
+            },
+            Mark::Arrow {
+                from: Point::new(10.0, 50.0),
+                to: Point::new(90.0, 50.0),
+                width: 4.0,
+                color: [1, 2, 3],
+            },
+        ];
+        assert!(hit(&marks[0], Point::new(50.0, 10.0)));
+        assert!(!hit(&marks[0], Point::new(50.0, 30.0)));
+        assert!(erase(&mut marks, Point::new(50.0, 50.0)));
+        assert_eq!(marks.len(), 1);
+        assert!(matches!(&marks[0], Mark::Stroke { .. }));
+        assert!(!erase(&mut marks, Point::new(500.0, 500.0)));
+        assert_eq!(marks.len(), 1);
+    }
+
+    #[test]
+    fn a_generated_tap_erases_at_most_one_mark() {
+        let mut rng = Rng::new(0xe2a5_e000);
+        for _ in 0..1_000 {
+            let mut marks = Vec::new();
+            for _ in 0..rng.next() % 4 {
+                let (a, b) = (
+                    Point::new(rng.f(200.0) - 50.0, rng.f(200.0) - 50.0),
+                    Point::new(rng.f(200.0) - 50.0, rng.f(200.0) - 50.0),
+                );
+                marks.push(if rng.next() % 2 == 0 {
+                    Mark::Stroke {
+                        points: vec![a, b],
+                        width: 1.0 + rng.f(10.0),
+                        color: [0, 0, 0],
+                    }
+                } else {
+                    Mark::Arrow {
+                        from: a,
+                        to: b,
+                        width: 1.0 + rng.f(10.0),
+                        color: [0, 0, 0],
+                    }
+                });
+            }
+            let point = Point::new(rng.f(300.0) - 100.0, rng.f(300.0) - 100.0);
+            let before = marks.len();
+            erase(&mut marks, point);
+            assert!(
+                marks.len() == before || marks.len() + 1 == before,
+                "one tap removed {} marks",
+                before - marks.len()
+            );
         }
     }
 

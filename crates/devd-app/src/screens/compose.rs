@@ -1219,7 +1219,8 @@ fn annotation_panel(
         .items_center()
         .gap(px(6.0))
         .child(tool("annotate.draw", "Draw", Tool::Draw, cx))
-        .child(tool("annotate.arrow", "Arrow", Tool::Arrow, cx));
+        .child(tool("annotate.arrow", "Arrow", Tool::Arrow, cx))
+        .child(tool("annotate.erase", "Erase", Tool::Erase, cx));
     for (n, ink) in INKS.iter().enumerate() {
         let selected = anim.color == *ink;
         toolbar = toolbar.child(
@@ -1411,8 +1412,14 @@ fn annotation_start(
     let Some((point, fitted)) = annotation_point(anim, position) else {
         return;
     };
+    if anim.tool == Tool::Erase {
+        annotate::erase(&mut anim.marks, point);
+        cx.notify();
+        return;
+    }
     let width = fitted.width(4.0);
     match anim.tool {
+        Tool::Erase => {}
         Tool::Draw => anim.marks.push(Mark::Stroke {
             points: vec![point],
             width,
@@ -1467,6 +1474,7 @@ fn annotation_move(
                 *to = point;
             }
         }
+        Tool::Erase => {}
     }
     cx.notify();
 }
