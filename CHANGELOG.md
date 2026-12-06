@@ -10,6 +10,28 @@ may change capability identifiers where the design was wrong.
 
 ---
 
+## [0.45.19] - 2026-12-06 - Draw on a picture before attaching it
+
+### Added
+
+- **Press an attached picture to draw on it.** A panel in the message box offers a freehand pen and a
+  straight arrow, five inks, Undo, Clear, Cancel and Attach. Marks are stored in the picture's own pixels,
+  so resizing the panel does not move them.
+- **Attach flattens the marks into a new PNG** under devd's uploads and attaches that. The original file is
+  never modified, and the new file goes through the same attachment path as a picked one.
+- The geometry and the pixels are in `devd-app-core::annotate`: the letterboxed fit, a view point as a
+  picture point, an arrow clipped at the picture's edge, and a rasterizer whose every write is bounded.
+
+### Tests
+
+- Property: over 2,000 generated view and picture sizes, a view point maps inside the picture or not at all.
+- Property: over 2,000 generated arrows, the tip and head stay inside the picture, and a click without a
+  drag draws nothing.
+- Property: over 300 generated strokes, every changed pixel lies within the stroke's bounds; an empty list
+  changes nothing; an arrow paints its shaft; marks whose points are outside never write outside the buffer.
+
+---
+
 ## [0.45.18] - 2026-12-06 - A spreadsheet export as a table
 
 ### Added

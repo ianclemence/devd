@@ -12,6 +12,7 @@
 //! | [`links`] | The web addresses and files in a text that can be clicked |
 //! | [`markdown`] | Agent replies, parsed into blocks the window draws itself |
 //! | [`table`] | Delimited files read into cells the window draws as a grid |
+//! | [`annotate`] | Drawing on a picture: fitting, clipping and the pixels a mark covers |
 //! | [`diff`] | Git's diffs and before/after comparisons, down to the changed word |
 //! | [`motion`] | Springs and curves that can be interrupted mid-flight |
 //! | [`presence`] | Who is where and doing what, derived from devd's own records |
@@ -24,6 +25,7 @@
 //! The split is the same rule the rest of devd follows: one place decides, and
 //! the surfaces are views of it.
 
+pub mod annotate;
 pub mod command;
 pub mod chrome;
 pub mod diff;
