@@ -38,6 +38,8 @@ unicode-segmentation = "1"
 # The page's frames are JPEG; a picture attached to a message is whatever the person attached, so
 # the composer's previews take every format the agent itself sends: PNG, JPEG, GIF and WebP.
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp"] }
+# Reading a font's family and style so the Files viewer can draw a real specimen.
+ttf-parser = "0.25"
 
 [build-dependencies]
 embed-resource = "3"

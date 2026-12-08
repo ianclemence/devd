@@ -11,8 +11,9 @@
 //! commit message being written. Everything else is read through the sync engine, which keeps it true as
 //! events arrive, so a change the assistant makes appears here without a refresh.
 
+use std::borrow::Cow;
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::rc::Rc;
 use std::time::SystemTime;
@@ -51,6 +52,12 @@ pub struct ProjectUi {
     file: Option<String>,
     /// A line range selected for a review comment: the file, first and last line.
     review: Option<(String, u32, u32)>,
+    /// Where each file was scrolled to when it was last left.
+    positions: HashMap<String, f32>,
+    /// The last few files opened, newest first: a trail back to the work.
+    recent: Vec<String>,
+    /// How many Markdown blocks a large preview shows before “Show more”.
+    md_shown: usize,
     /// How many of its lines are read.
     file_lines: usize,
     /// The last document preview, kept across repaints. Reading a Word file or a
@@ -125,6 +132,30 @@ impl ProjectUi {
         self.review = Some((file.to_string(), start.min(end), start.max(end)));
     }
 
+    /// Remember where the open file was scrolled to before leaving it.
+    fn remember_position(&mut self) {
+        if let Some(file) = self.file.clone() {
+            let y = f32::from(self.body_scroll.offset().y);
+            self.positions.insert(file, y);
+        }
+    }
+
+    /// Open a file as a person does: keep the old file's place, restore this
+    /// one's, put it first in the trail and start a large Markdown preview at
+    /// its first blocks.
+    pub fn show_file(&mut self, rel: String) {
+        self.remember_position();
+        self.review = None;
+        self.md_shown = 0;
+        let y = self.positions.get(&rel).copied().unwrap_or(0.0);
+        self.recent.retain(|recent| recent != &rel);
+        self.recent.insert(0, rel.clone());
+        self.recent.truncate(6);
+        self.file = Some(rel);
+        self.body_scroll
+            .set_offset(gpui::point(px(0.0), -px(y)));
+    }
+
     /// Show a file of a project, as a link to it asks: its folders opened in the tree, enough of it read to
     /// reach the line, and the line marked and brought into view.
     pub fn reveal(&mut self, dir: &str, rel: &str, line: Option<u32>) {
@@ -140,6 +171,11 @@ impl ProjectUi {
             folder.push_str(part);
             self.open.insert(folder.clone());
         }
+        self.remember_position();
+        self.md_shown = 0;
+        self.recent.retain(|recent| recent != &rel);
+        self.recent.insert(0, rel.clone());
+        self.recent.truncate(6);
         self.file = Some(rel);
         self.change = None;
         self.edit_error = None;
@@ -372,6 +408,8 @@ fn view_of(shell: &Shell) -> ProjectView {
         open: u.open.clone(),
         file: u.file.clone(),
         review: u.review.clone(),
+        recent: u.recent.clone(),
+        md_shown: u.md_shown,
         file_lines: u.file_lines,
         preview: u.preview.clone(),
         md: u.md.clone(),
@@ -398,6 +436,8 @@ struct ProjectView {
     open: HashSet<String>,
     file: Option<String>,
     review: Option<(String, u32, u32)>,
+    recent: Vec<String>,
+    md_shown: usize,
     file_lines: usize,
     preview: Rc<RefCell<Option<CachedPreview>>>,
     md: Rc<RefCell<Option<CachedMarkdown>>>,
@@ -1315,7 +1355,7 @@ fn tree_rows(
                     }
                     this.project_ui.editor = None;
                     this.project_ui.edit_error = None;
-                    this.project_ui.file = Some(key.clone());
+                    this.project_ui.show_file(key.clone());
                     this.project_ui.file_lines = FILE_PAGE;
                     this.present(cx);
                     cx.notify();
@@ -1382,6 +1422,19 @@ fn image_bytes(abs: &str, rel: &str) -> bool {
     } else {
         false
     }
+}
+
+/// Whether a file is a font this window can draw a specimen of.
+fn is_font(rel: &str) -> bool {
+    let name = rel.rsplit(['/', '\\']).next().unwrap_or(rel);
+    let Some((stem, extension)) = name.rsplit_once('.') else {
+        return false;
+    };
+    !stem.is_empty()
+        && matches!(
+            extension.to_ascii_lowercase().as_str(),
+            "ttf" | "otf" | "ttc" | "woff" | "woff2"
+        )
 }
 
 /// Formats that are never text, even when the first block happens to be valid
@@ -1637,6 +1690,131 @@ fn image_view(dir: &str, rel: &str, cx: &mut Context<Shell>) -> Div {
         )
 }
 
+/// The most of a font file this preview reads.
+const MAX_FONT_BYTES: u64 = 16 * 1024 * 1024;
+
+/// A font's own letters, drawn with the font: the specimen is the point.
+fn font_view(abs: &str, rel: &str, cx: &mut Context<Shell>) -> Div {
+    let t = theme(cx).clone();
+    let mut bytes = Vec::new();
+    let _ = std::fs::File::open(abs)
+        .and_then(|file| file.take(MAX_FONT_BYTES).read_to_end(&mut bytes));
+    let ext = rel
+        .rsplit('.')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let face = if matches!(ext.as_str(), "ttf" | "otf" | "ttc") && !bytes.is_empty() {
+        ttf_parser::Face::parse(&bytes, 0).ok()
+    } else {
+        None
+    };
+    let (family, style) = face
+        .as_ref()
+        .map(|face| {
+            let mut family = None;
+            let mut style = None;
+            for name in face.names() {
+                if name.name_id == 1 && family.is_none() {
+                    family = name.to_string();
+                }
+                if name.name_id == 2 && style.is_none() {
+                    style = name.to_string();
+                }
+            }
+            (family, style)
+        })
+        .unwrap_or((None, None));
+    if family.is_some() {
+        // A font is added to the text system once; a redraw must not load it again.
+        use std::sync::{Mutex, OnceLock};
+        static LOADED: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+        let first = LOADED
+            .get_or_init(|| Mutex::new(HashSet::new()))
+            .lock()
+            .map(|mut loaded| loaded.insert(abs.to_string()))
+            .unwrap_or(false);
+        if first {
+            let _ = cx.text_system().add_fonts(vec![Cow::Owned(bytes.clone())]);
+        }
+    }
+    let mut panel = div()
+        .flex_1()
+        .min_h_0()
+        .p(px(16.0))
+        .flex()
+        .flex_col()
+        .gap(px(16.0));
+    panel = panel.child(
+        div()
+            .text_size(px(size::TEXT_XS))
+            .text_color(t.faint)
+            .child(format!(
+                "{} · {} kB",
+                ext.to_uppercase(),
+                bytes.len() / 1024
+            )),
+    );
+    if let Some(family) = &family {
+        panel = panel.child(
+            div()
+                .text_size(px(size::TEXT_MD))
+                .text_color(t.text)
+                .child(format!(
+                    "{family}{}",
+                    style
+                        .as_ref()
+                        .map(|style| format!(" · {style}"))
+                        .unwrap_or_default()
+                )),
+        );
+        for size in [14.0f32, 22.0, 38.0] {
+            panel = panel.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0))
+                    .child(
+                        div()
+                            .text_size(px(size::TEXT_XS))
+                            .text_color(t.faint)
+                            .child(format!("{size:.0}px")),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(size))
+                            .text_color(t.text)
+                            .font_family(gpui::SharedString::from(family.clone()))
+                            .child("The quick brown fox jumps over the lazy dog 0123456789"),
+                    ),
+            );
+        }
+        panel = panel.child(
+            div()
+                .pt(px(8.0))
+                .text_size(px(18.0))
+                .text_color(t.muted)
+                .font_family(gpui::SharedString::from(family.clone()))
+                .child("ABCDEFGHIJKLMNOPQRSTUVWXYZ  abcdefghijklmnopqrstuvwxyz  .,:;!?@#&"),
+        );
+    } else if matches!(ext.as_str(), "woff" | "woff2") {
+        panel = panel.child(ui::empty(
+            "font",
+            "A compressed web font",
+            "WOFF and WOFF2 are not drawn here; open the file in its own program or install it to preview it.",
+            cx,
+        ));
+    } else {
+        panel = panel.child(ui::empty(
+            "font",
+            "The font could not be read",
+            "The file is not a font this window can parse.",
+            cx,
+        ));
+    }
+    panel
+}
+
 /// The buttons every view of a file has: ask about it, rename it, delete it, copy its path, open it elsewhere.
 fn file_actions(dir: &str, rel: &str, cx: &mut Context<Shell>) -> Div {
     let t = theme(cx).clone();
@@ -1710,6 +1888,7 @@ fn file_view(dir: &str, rel: &str, view: &ProjectView, cx: &mut Context<Shell>) 
     let document = (!picture)
         .then(|| document_preview(&abs, rel, &view.preview))
         .flatten();
+    let font = !picture && document.is_none() && is_font(rel);
     let binary = document.is_none() && !picture && (is_binary(rel) || binary_bytes(&abs));
     // A spreadsheet export is a table, not a wall of commas, unless the person
     // asked for the source.
@@ -1759,6 +1938,50 @@ fn file_view(dir: &str, rel: &str, view: &ProjectView, cx: &mut Context<Shell>) 
             .child(div().px(px(14.0)).pt(px(10.0)).child(ui::Banner::new(Tone::Warn).text(why.clone()).render(cx))),
         None => div().child(head),
     };
+    // The last few files stay one click away: the trail is the recent shelf of
+    // this project, not a second file list.
+    let trail = (view.recent.len() > 1).then(|| {
+        let mut row = div()
+            .px(px(14.0))
+            .py(px(4.0))
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .border_b_1()
+            .border_color(t.line)
+            .child(
+                div()
+                    .text_size(px(size::TEXT_XS))
+                    .text_color(t.faint)
+                    .child("Recent"),
+            );
+        for (n, path) in view.recent.iter().take(5).enumerate() {
+            let target = path.clone();
+            let here = path == rel;
+            let hover = t.hover;
+            row = row.child(
+                div()
+                    .id(ui::nid("file.recent", n))
+                    .px(px(6.0))
+                    .py(px(2.0))
+                    .rounded(px(size::RADIUS_S))
+                    .cursor_pointer()
+                    .text_size(px(size::TEXT_XS))
+                    .text_color(if here { t.text } else { t.muted })
+                    .hover(move |style| style.bg(hover))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _: &gpui::MouseDownEvent, _, cx| {
+                            this.project_ui.show_file(target.clone());
+                            cx.notify();
+                        }),
+                    )
+                    .child(leaf(path).to_string()),
+            );
+        }
+        row
+    });
+    let head = head.children(trail);
     // A picture is drawn from its bytes, not read as text. The text reader is not
     // asked at all: it would either refuse a valid photograph or spend a page of
     // the transcript on binary noise.
@@ -1769,6 +1992,9 @@ fn file_view(dir: &str, rel: &str, view: &ProjectView, cx: &mut Context<Shell>) 
         return div()
             .child(head)
             .child(document_view(document, &view.md, cx));
+    }
+    if font {
+        return div().child(head).child(font_view(&abs, rel, cx));
     }
     if binary {
         return div().child(head).child(binary_view(dir, rel, cx));
@@ -1899,8 +2125,37 @@ fn file_view(dir: &str, rel: &str, view: &ProjectView, cx: &mut Context<Shell>) 
             .collect::<Vec<_>>()
             .join("\n");
         let blocks = markdown_for(&view.md, &source);
-        let drawn = ui::markdown::document("file.md", &blocks[..], cx);
-        let note = (data["truncated"] == json!(true)).then(|| div().pt(px(12.0)).text_size(px(size::TEXT_SM)).text_color(t.muted).child("This preview shows the first 4,000 lines. Switch to Source to read the rest."));
+        let total = blocks.len();
+        let shown = if view.md_shown == 0 {
+            200.min(total)
+        } else {
+            view.md_shown.min(total)
+        };
+        let drawn = ui::markdown::document("file.md", &blocks[..shown], cx);
+        let more = (shown < total).then(|| {
+            Button::new("file.more.blocks", "Show 200 more blocks")
+                .kind(ButtonKind::Ghost)
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.project_ui.md_shown = shown + 200;
+                    cx.notify();
+                }))
+        });
+        let note = (shown < total || data["truncated"] == json!(true)).then(|| {
+            div()
+                .pt(px(12.0))
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .text_size(px(size::TEXT_SM))
+                .text_color(t.muted)
+                .child(if shown < total {
+                    format!("Showing {shown} of {total} blocks.")
+                } else {
+                    "This preview shows the first 4,000 lines. Switch to Source to read the rest."
+                        .to_string()
+                })
+                .children(more)
+        });
         return div().child(head).children(comment).child(
             div()
                 .id("file.preview")
@@ -3646,6 +3901,16 @@ mod tests {
             "image",
         ] {
             assert!(!is_image(text), "{text} is not a picture");
+        }
+    }
+
+    #[test]
+    fn fonts_are_known_by_extension() {
+        for font in ["a.ttf", "B.OTF", "collection.ttc", "web.woff", "web.woff2"] {
+            assert!(is_font(font), "{font} is a font");
+        }
+        for text in ["a.ttf.txt", "font", "woff", "main.rs", "font.ttf.bak"] {
+            assert!(!is_font(text), "{text} is not a font");
         }
     }
 
