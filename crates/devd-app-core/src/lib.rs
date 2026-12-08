@@ -13,6 +13,7 @@
 //! | [`markdown`] | Agent replies, parsed into blocks the window draws itself |
 //! | [`table`] | Delimited files read into cells the window draws as a grid |
 //! | [`annotate`] | Drawing on a picture: fitting, clipping and the pixels a mark covers |
+//! | [`review`] | A selected line range as a review comment in a message |
 //! | [`diff`] | Git's diffs and before/after comparisons, down to the changed word |
 //! | [`motion`] | Springs and curves that can be interrupted mid-flight |
 //! | [`presence`] | Who is where and doing what, derived from devd's own records |
@@ -41,6 +42,7 @@ pub mod order;
 pub mod pages;
 pub mod presence;
 pub mod project;
+pub mod review;
 pub mod scorecard;
 pub mod size;
 pub mod spell;

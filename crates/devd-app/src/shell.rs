@@ -483,6 +483,25 @@ impl Shell {
                 cx,
             );
         }
+        // A debug-only way to look at a review selection: <dir>|<file>|<from>|<to>.
+        #[cfg(debug_assertions)]
+        if let Ok(spec) = std::env::var("DEVD_DEMO_REVIEW") {
+            let parts: Vec<&str> = spec.split('|').collect();
+            if let [dir, file, from, to] = parts.as_slice()
+                && let (Ok(from), Ok(to)) = (from.parse::<u32>(), to.parse::<u32>())
+            {
+                let file = file.replace('\\', "/");
+                shell.project_ui.reveal(dir, &file, None);
+                shell.project_ui.select_lines(&file, from, to);
+                shell.go(
+                    devd_app_core::nav::Route::Project(
+                        (*dir).to_string(),
+                        devd_app_core::project::ProjectTab::Files,
+                    ),
+                    cx,
+                );
+            }
+        }
         shell
     }
 
