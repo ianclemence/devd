@@ -149,12 +149,26 @@ pub struct Annotating {
     marks: Vec<Mark>,
     /// The arrow being dragged, or the stroke still arriving.
     live: Option<Mark>,
+    /// A label being typed but not yet committed.
+    pending: Option<PendingLabel>,
     tool: Tool,
     color: [u8; 3],
     /// Where the picture was drawn, measured during prepaint.
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// Where typing goes while a label is being written.
+    focus: gpui::FocusHandle,
+    /// How far in the picture is zoomed, and how far it is panned from centre.
+    zoom: f32,
+    pan: Point,
+    panning: Option<(gpui::Point<Pixels>, Point)>,
     dragging: bool,
     error: Option<String>,
+}
+
+/// A label's anchor and the text typed so far.
+struct PendingLabel {
+    at: Point,
+    text: String,
 }
 
 /// The inks a mark may use. The first is a blue that reads on a light and a
@@ -163,6 +177,7 @@ const INKS: &[[u8; 3]] = &[
     [37, 99, 235],
     [239, 68, 68],
     [34, 197, 94],
+    [168, 85, 247],
     [255, 255, 255],
     [0, 0, 0],
 ];
@@ -869,9 +884,14 @@ pub fn view(
                                     image: drawing.image.clone(),
                                     marks: Vec::new(),
                                     live: None,
+                                    pending: None,
                                     tool: Tool::Draw,
                                     color: INKS[0],
                                     bounds: Rc::new(Cell::new(None)),
+                                    focus: cx.focus_handle(),
+                                    zoom: 1.0,
+                                    pan: Point::new(0.0, 0.0),
+                                    panning: None,
                                     dragging: false,
                                     error: None,
                                 });
@@ -1197,6 +1217,12 @@ fn annotation_panel(
     let t = theme(cx).clone();
     let marked = anim.marks.clone();
     let live = anim.live.clone();
+    let pending = anim
+        .pending
+        .as_ref()
+        .map(|label| (label.at, label.text.clone()));
+    let ink = anim.color;
+    let (zoom, pan) = (anim.zoom, anim.pan);
     let (iw, ih) = (anim.width, anim.height);
     let measured = anim.bounds.clone();
 
@@ -1207,9 +1233,17 @@ fn annotation_panel(
             } else {
                 ButtonKind::Ghost
             })
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                if let Some(anim) = compose_at(this, screen).annotating.as_mut() {
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                let Some(anim) = compose_at(this, screen).annotating.as_mut() else {
+                    return;
+                };
+                if anim.tool != wanted {
+                    commit_pending(anim);
                     anim.tool = wanted;
+                }
+                if wanted == Tool::Text {
+                    let focus = anim.focus.clone();
+                    window.focus(&focus);
                 }
                 cx.notify();
             }))
@@ -1220,6 +1254,7 @@ fn annotation_panel(
         .gap(px(6.0))
         .child(tool("annotate.draw", "Draw", Tool::Draw, cx))
         .child(tool("annotate.arrow", "Arrow", Tool::Arrow, cx))
+        .child(tool("annotate.text", "Text", Tool::Text, cx))
         .child(tool("annotate.erase", "Erase", Tool::Erase, cx));
     for (n, ink) in INKS.iter().enumerate() {
         let selected = anim.color == *ink;
@@ -1245,6 +1280,25 @@ fn annotation_panel(
         );
     }
     toolbar = toolbar
+        .child(
+            div()
+                .px(px(4.0))
+                .text_size(px(size::TEXT_XS))
+                .text_color(t.faint)
+                .child(format!("{:.0}%", anim.zoom * 100.0)),
+        )
+        .child(
+            Button::new("annotate.reset", "Reset view")
+                .kind(ButtonKind::Ghost)
+                .disabled(anim.zoom == 1.0 && anim.pan.x == 0.0 && anim.pan.y == 0.0)
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    if let Some(anim) = compose_at(this, screen).annotating.as_mut() {
+                        anim.zoom = 1.0;
+                        anim.pan = Point::new(0.0, 0.0);
+                    }
+                    cx.notify();
+                })),
+        )
         .child(div().flex_1())
         .child(
             Button::new("annotate.undo", "Undo")
@@ -1302,14 +1356,31 @@ fn annotation_panel(
             canvas(
                 move |bounds, _, _| measured.set(Some(bounds)),
                 move |bounds, _, window, _| {
-                    let fitted = annotate::fit(
-                        f32::from(bounds.size.width),
-                        f32::from(bounds.size.height),
-                        iw,
-                        ih,
+                    let fitted = annotate::zoomed(
+                        annotate::fit(
+                            f32::from(bounds.size.width),
+                            f32::from(bounds.size.height),
+                            iw,
+                            ih,
+                        ),
+                        zoom,
+                        pan,
                     );
                     for mark in marked.iter().chain(live.iter()) {
                         paint_mark(window, bounds, &fitted, (iw, ih), mark);
+                    }
+                    if let Some((at, text)) = &pending {
+                        paint_label(
+                            window,
+                            bounds,
+                            &fitted,
+                            (iw, ih),
+                            *at,
+                            text,
+                            fitted.width(20.0),
+                            ink_color(ink),
+                            true,
+                        );
                     }
                 },
             )
@@ -1320,8 +1391,8 @@ fn annotation_panel(
         )
         .on_mouse_down(
             MouseButton::Left,
-            cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
-                annotation_start(this, screen, ev.position, cx);
+            cx.listener(move |this, ev: &gpui::MouseDownEvent, window, cx| {
+                annotation_start(this, screen, ev.position, window, cx);
             }),
         )
         .on_mouse_move(
@@ -1340,6 +1411,39 @@ fn annotation_panel(
             cx.listener(move |this, _: &gpui::MouseUpEvent, _, cx| {
                 annotation_end(this, screen, cx);
             }),
+        )
+        .on_scroll_wheel(cx.listener(
+            move |this, ev: &gpui::ScrollWheelEvent, window, cx| {
+                let Some(anim) = compose_at(this, screen).annotating.as_mut() else {
+                    return;
+                };
+                let delta = f64::from(ev.delta.pixel_delta(window.line_height()).y);
+                if delta != 0.0 {
+                    let factor = if delta < 0.0 { 1.1 } else { 1.0 / 1.1 };
+                    anim.zoom = (anim.zoom * factor).clamp(0.5, 8.0);
+                    cx.notify();
+                }
+                cx.stop_propagation();
+            },
+        ))
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                if let Some(anim) = compose_at(this, screen).annotating.as_mut() {
+                    anim.panning = Some((ev.position, anim.pan));
+                }
+                cx.stop_propagation();
+                cx.notify();
+            }),
+        )
+        .on_mouse_up(
+            MouseButton::Right,
+            cx.listener(move |this, _: &gpui::MouseUpEvent, _, cx| {
+                if let Some(anim) = compose_at(this, screen).annotating.as_mut() {
+                    anim.panning = None;
+                }
+                cx.notify();
+            }),
         );
 
     let note = anim.error.clone().map(|why| {
@@ -1356,6 +1460,10 @@ fn annotation_panel(
         .p(px(6.0))
         .rounded(px(size::RADIUS))
         .bg(t.surface)
+        .track_focus(&anim.focus)
+        .on_key_down(cx.listener(move |this, ev: &gpui::KeyDownEvent, _, cx| {
+            annotation_key(this, screen, ev, cx);
+        }))
         .child(
             div()
                 .flex()
@@ -1387,12 +1495,7 @@ fn annotation_point(
     position: gpui::Point<Pixels>,
 ) -> Option<(Point, annotate::Fit)> {
     let bounds = anim.bounds.get()?;
-    let fitted = annotate::fit(
-        f32::from(bounds.size.width),
-        f32::from(bounds.size.height),
-        anim.width,
-        anim.height,
-    );
+    let fitted = annotation_fit(anim)?;
     let point = fitted.to_image(
         f32::from(position.x - bounds.origin.x),
         f32::from(position.y - bounds.origin.y),
@@ -1404,6 +1507,7 @@ fn annotation_start(
     shell: &mut Shell,
     screen: crate::shell::ComposerScreen,
     position: gpui::Point<Pixels>,
+    window: &mut Window,
     cx: &mut Context<Shell>,
 ) {
     let Some(anim) = compose_at(shell, screen).annotating.as_mut() else {
@@ -1412,6 +1516,16 @@ fn annotation_start(
     let Some((point, fitted)) = annotation_point(anim, position) else {
         return;
     };
+    if anim.tool == Tool::Text {
+        anim.pending = Some(PendingLabel {
+            at: point,
+            text: String::new(),
+        });
+        let focus = anim.focus.clone();
+        window.focus(&focus);
+        cx.notify();
+        return;
+    }
     if anim.tool == Tool::Erase {
         annotate::erase(&mut anim.marks, point);
         cx.notify();
@@ -1419,7 +1533,7 @@ fn annotation_start(
     }
     let width = fitted.width(4.0);
     match anim.tool {
-        Tool::Erase => {}
+        Tool::Text | Tool::Erase => {}
         Tool::Draw => anim.marks.push(Mark::Stroke {
             points: vec![point],
             width,
@@ -1448,6 +1562,17 @@ fn annotation_move(
     let Some(anim) = compose_at(shell, screen).annotating.as_mut() else {
         return;
     };
+    // A right drag moves the picture under the hand; the left button draws.
+    if pressed == Some(MouseButton::Right) {
+        if let Some((start, origin)) = anim.panning {
+            anim.pan = Point::new(
+                origin.x + f32::from(position.x - start.x),
+                origin.y + f32::from(position.y - start.y),
+            );
+            cx.notify();
+        }
+        return;
+    }
     if !anim.dragging {
         return;
     }
@@ -1474,6 +1599,7 @@ fn annotation_move(
                 *to = point;
             }
         }
+        Tool::Text => {}
         Tool::Erase => {}
     }
     cx.notify();
@@ -1491,6 +1617,99 @@ fn annotation_end(
     if let Some(mark @ Mark::Arrow { .. }) = anim.live.take() {
         anim.marks.push(mark);
     }
+    cx.notify();
+}
+
+fn annotation_fit(anim: &Annotating) -> Option<annotate::Fit> {
+    let bounds = anim.bounds.get()?;
+    let fit = annotate::fit(
+        f32::from(bounds.size.width),
+        f32::from(bounds.size.height),
+        anim.width,
+        anim.height,
+    );
+    Some(annotate::zoomed(fit, anim.zoom, anim.pan))
+}
+
+/// Turn the label being typed into a mark, if it has any words.
+fn commit_pending(anim: &mut Annotating) {
+    let Some(pending) = anim.pending.take() else {
+        return;
+    };
+    let text = pending.text.trim().to_string();
+    if text.is_empty() {
+        return;
+    }
+    let size = annotation_fit(anim)
+        .map(|fitted| fitted.width(20.0))
+        .unwrap_or(20.0);
+    anim.marks.push(Mark::Text {
+        at: pending.at,
+        text,
+        size,
+        color: anim.color,
+    });
+}
+
+/// Typing while a label is open: letters go into it, Enter commits, Escape
+/// throws it away, Backspace takes one character back.
+fn annotation_key(
+    shell: &mut Shell,
+    screen: crate::shell::ComposerScreen,
+    ev: &gpui::KeyDownEvent,
+    cx: &mut Context<Shell>,
+) {
+    let Some(anim) = compose_at(shell, screen).annotating.as_mut() else {
+        return;
+    };
+    if anim.pending.is_none() {
+        // D/A/T/E choose a tool whenever no label is being typed, the same keys
+        // the reference overlay uses.
+        let tool = match ev.keystroke.key.to_ascii_lowercase().as_str() {
+            "d" => Some(Tool::Draw),
+            "a" => Some(Tool::Arrow),
+            "t" => Some(Tool::Text),
+            "e" => Some(Tool::Erase),
+            _ => None,
+        };
+        if let Some(tool) = tool
+            && !ev.keystroke.modifiers.control
+            && !ev.keystroke.modifiers.alt
+        {
+            if anim.tool != tool {
+                commit_pending(anim);
+                anim.tool = tool;
+            }
+            cx.stop_propagation();
+            cx.notify();
+        }
+        return;
+    }
+    let typed = ev.keystroke.key_char.clone();
+    match ev.keystroke.key.as_str() {
+        "enter" => commit_pending(anim),
+        "escape" => anim.pending = None,
+        "backspace" => {
+            if let Some(pending) = anim.pending.as_mut() {
+                pending.text.pop();
+            }
+        }
+        "space" => {
+            if let Some(pending) = anim.pending.as_mut() {
+                pending.text.push(' ');
+            }
+        }
+        _ => {
+            if let (Some(pending), Some(typed)) = (anim.pending.as_mut(), typed)
+                && !typed.is_empty()
+                && !ev.keystroke.modifiers.control
+                && !ev.keystroke.modifiers.alt
+            {
+                pending.text.push_str(&typed);
+            }
+        }
+    }
+    cx.stop_propagation();
     cx.notify();
 }
 
@@ -1560,6 +1779,73 @@ fn paint_mark(
             stroke(to_view(shape.tip), to_view(shape.left), color, width);
             stroke(to_view(shape.tip), to_view(shape.right), color, width);
         }
+        Mark::Text {
+            at,
+            text,
+            size,
+            color,
+        } => {
+            paint_label(
+                window,
+                bounds,
+                fitted,
+                image,
+                *at,
+                text,
+                *size,
+                ink_color(*color),
+                false,
+            );
+        }
+    }
+}
+
+/// Draw a label with the same 3×5 glyphs the rasterizer writes, so the overlay
+/// and the saved PNG are the same words.
+#[allow(clippy::too_many_arguments)] // the window, where, the picture, the label, and whether to show a caret
+fn paint_label(
+    window: &mut Window,
+    bounds: Bounds<Pixels>,
+    fitted: &annotate::Fit,
+    image: (u32, u32),
+    at: Point,
+    text: &str,
+    size: f32,
+    color: Hsla,
+    caret: bool,
+) {
+    let measure = if text.is_empty() { " " } else { text };
+    let Some(placed) = annotate::label(at, measure, size, image.0, image.1) else {
+        return;
+    };
+    let origin = fitted.to_view(placed.at);
+    let origin = point(
+        bounds.origin.x + px(origin.x),
+        bounds.origin.y + px(origin.y),
+    );
+    let unit = (placed.unit * fitted.scale).max(1.0);
+    let mut x = origin.x;
+    for c in text.chars() {
+        for (row, bits) in annotate::glyph(c).iter().enumerate() {
+            for col in 0..3 {
+                if bits & (1 << (2 - col)) != 0 {
+                    window.paint_quad(fill(
+                        Bounds::new(
+                            point(x + px(unit * col as f32), origin.y + px(unit * row as f32)),
+                            gpui_size(px(unit), px(unit)),
+                        ),
+                        color,
+                    ));
+                }
+            }
+        }
+        x += px(unit * 4.0);
+    }
+    if caret {
+        window.paint_quad(fill(
+            Bounds::new(point(x, origin.y), gpui_size(px(1.0), px(unit * 5.0))),
+            color,
+        ));
     }
 }
 
@@ -1570,17 +1856,17 @@ fn save_annotation(
     screen: crate::shell::ComposerScreen,
     cx: &mut Context<Shell>,
 ) {
-    let Some(anim) = shell.compose_of(screen).annotating.as_ref() else {
+    let Some(anim) = shell.compose_of(screen).annotating.as_mut() else {
         return;
     };
-    if anim.marks.is_empty() {
+    // A label still being typed when Attach is pressed is part of the drawing.
+    commit_pending(anim);
+    let (source, name, marks) = (anim.source.clone(), anim.name.clone(), anim.marks.clone());
+    if marks.is_empty() {
         shell.compose_of(screen).annotating = None;
         cx.notify();
         return;
     }
-    let source = anim.source.clone();
-    let name = anim.name.clone();
-    let marks = anim.marks.clone();
     let result = (|| -> Result<PathBuf, String> {
         let mut pixels = image::open(&source)
             .map_err(|why| format!("the picture could not be read again: {why}"))?
@@ -1669,6 +1955,39 @@ fn read_picture(path: &Path) -> Option<Picture> {
         width,
         height,
     })
+}
+
+/// Open the drawing panel on a picture, for looking at the UI while building
+/// it. Debug builds only: `DEVD_DEMO_ANNOTATE=<picture>` at launch.
+#[cfg(debug_assertions)]
+pub(crate) fn demo_annotate(compose: &mut Compose, path: &Path, cx: &mut Context<Shell>) {
+    let Some(picture) = preview(path) else {
+        return;
+    };
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().to_string())
+        .unwrap_or_default();
+    compose.files.push(path.to_path_buf());
+    compose.annotating = Some(Annotating {
+        source: path.to_path_buf(),
+        name,
+        width: picture.width,
+        height: picture.height,
+        image: picture.image,
+        marks: Vec::new(),
+        live: None,
+        pending: None,
+        tool: Tool::Text,
+        color: INKS[0],
+        bounds: Rc::new(Cell::new(None)),
+        focus: cx.focus_handle(),
+        zoom: 1.0,
+        pan: Point::new(0.0, 0.0),
+        panning: None,
+        dragging: false,
+        error: None,
+    });
 }
 
 /// What the box of the screen in front has chosen.
