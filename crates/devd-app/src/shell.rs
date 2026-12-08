@@ -447,7 +447,7 @@ impl Shell {
         let intel = screens::intelligence::View::new(window, cx);
         let role_form = screens::roles::Form::new(cx);
         crate::mark(&crate::SHELL_MS);
-        let mut shell = Self {
+        let shell = Self {
             intel,
             role_form,
             activity_reads: false,
@@ -473,6 +473,8 @@ impl Shell {
             _watch: (watch, chat_watch),
         };
         // A debug-only way to look at the drawing panel with a real picture.
+        #[cfg(debug_assertions)]
+        let mut shell = shell;
         #[cfg(debug_assertions)]
         if let Ok(path) = std::env::var("DEVD_DEMO_ANNOTATE") {
             screens::compose::demo_annotate(
