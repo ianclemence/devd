@@ -278,6 +278,14 @@ the named keys send `device.key`, and the wheel sends `device.swipe`. Each is a
 fixed `adb shell input` command and person-only; nothing is run on the device
 beyond the named input.
 
+**The window reads what a project holds.** The Files view is the same shape for every project: a tree, a
+breadcrumb path, a recent-file trail and the file itself. Text and code are numbered and paged; Markdown
+is drawn in bounded chunks; a CSV or TSV is a table with a detected separator; a font is drawn in its own
+letters; Word, OpenDocument, PowerPoint, Excel, EPUB and PDF contribute the text a person wants first,
+never the markup that runs. A selected line range becomes a review comment in the conversation, and a
+picture can be drawn on before it is attached. Layout rendering for PDF and Office, and audio/video
+playback, are deliberately absent rather than imitated; see [`limitations.md`](limitations.md).
+
 ## Choosing a folder
 
 A person finds a project by looking at their device, not by typing a path. That
