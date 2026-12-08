@@ -19,12 +19,13 @@ use std::time::SystemTime;
 
 use devd_app_core::nav::Route;
 use devd_app_core::project::{Group, ProjectTab};
+use devd_app_core::review;
 use devd_app_core::surface;
 use devd_app_core::sync::Snapshot;
 use devd_app_core::table as delimited;
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, ElementId, Entity, FontWeight, ScrollHandle, Stateful,
-    Subscription, Window, div, prelude::*, px,
+    AnyElement, ClickEvent, Context, Div, ElementId, Entity, FontWeight, MouseButton, ScrollHandle,
+    Stateful, Subscription, Window, div, prelude::*, px,
 };
 use serde_json::{Value, json};
 
@@ -48,6 +49,8 @@ pub struct ProjectUi {
     open: HashSet<String>,
     /// The file shown, by path from the root.
     file: Option<String>,
+    /// A line range selected for a review comment: the file, first and last line.
+    review: Option<(String, u32, u32)>,
     /// How many of its lines are read.
     file_lines: usize,
     /// The last document preview, kept across repaints. Reading a Word file or a
@@ -117,6 +120,11 @@ struct Naming {
 }
 
 impl ProjectUi {
+    /// Select a line range for a review comment, in either order.
+    pub fn select_lines(&mut self, file: &str, start: u32, end: u32) {
+        self.review = Some((file.to_string(), start.min(end), start.max(end)));
+    }
+
     /// Show a file of a project, as a link to it asks: its folders opened in the tree, enough of it read to
     /// reach the line, and the line marked and brought into view.
     pub fn reveal(&mut self, dir: &str, rel: &str, line: Option<u32>) {
@@ -363,6 +371,7 @@ fn view_of(shell: &Shell) -> ProjectView {
     ProjectView {
         open: u.open.clone(),
         file: u.file.clone(),
+        review: u.review.clone(),
         file_lines: u.file_lines,
         preview: u.preview.clone(),
         md: u.md.clone(),
@@ -388,6 +397,7 @@ fn view_of(shell: &Shell) -> ProjectView {
 struct ProjectView {
     open: HashSet<String>,
     file: Option<String>,
+    review: Option<(String, u32, u32)>,
     file_lines: usize,
     preview: Rc<RefCell<Option<CachedPreview>>>,
     md: Rc<RefCell<Option<CachedMarkdown>>>,
@@ -1837,6 +1847,51 @@ fn file_view(dir: &str, rel: &str, view: &ProjectView, cx: &mut Context<Shell>) 
             )
             .children(note);
     }
+    let selected_range = view
+        .review
+        .as_ref()
+        .filter(|(file, _, _)| file == rel)
+        .map(|(_, start, end)| (*start, *end));
+    let comment = selected_range.map(|(start, end)| {
+        let lines: Vec<&str> = content
+            .lines()
+            .map(|line| line.split_once('\t').map(|(_, text)| text).unwrap_or(line))
+            .collect();
+        let text = review::format(rel, review::Selection { start, end }, &lines, "");
+        div()
+            .px(px(14.0))
+            .py(px(6.0))
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .border_b_1()
+            .border_color(t.line)
+            .child(
+                div()
+                    .flex_1()
+                    .text_size(px(size::TEXT_XS))
+                    .text_color(t.faint)
+                    .child(format!("Lines {start}–{end} selected")),
+            )
+            .child(
+                Button::new("file.comment", "Comment")
+                    .icon("assistant")
+                    .kind(ButtonKind::Secondary)
+                    .on_click(
+                        cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.ask_about(text.clone(), cx);
+                        }),
+                    ),
+            )
+            .child(
+                Button::new("file.comment.clear", "Clear")
+                    .kind(ButtonKind::Ghost)
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.project_ui.review = None;
+                        cx.notify();
+                    })),
+            )
+    });
     if markdown && !view.source {
         let source: String = content
             .lines()
@@ -1846,7 +1901,7 @@ fn file_view(dir: &str, rel: &str, view: &ProjectView, cx: &mut Context<Shell>) 
         let blocks = markdown_for(&view.md, &source);
         let drawn = ui::markdown::document("file.md", &blocks[..], cx);
         let note = (data["truncated"] == json!(true)).then(|| div().pt(px(12.0)).text_size(px(size::TEXT_SM)).text_color(t.muted).child("This preview shows the first 4,000 lines. Switch to Source to read the rest."));
-        return div().child(head).child(
+        return div().child(head).children(comment).child(
             div()
                 .id("file.preview")
                 .max_h(px(560.0))
@@ -1865,14 +1920,19 @@ fn file_view(dir: &str, rel: &str, view: &ProjectView, cx: &mut Context<Shell>) 
     let mut body = div().flex().flex_col().py(px(8.0));
     for line in content.lines() {
         let (number, code) = line.split_once('\t').unwrap_or(("", line));
+        let line_no = number.trim().parse::<u32>().ok();
         // The line a link pointed at is marked, so the eye lands on it.
-        let marked = view.goto.is_some_and(|g| number.trim().parse::<u32>().ok() == Some(g));
+        let marked = view.goto.is_some_and(|g| line_no == Some(g));
+        let selected = line_no.is_some_and(|n| {
+            selected_range.is_some_and(|(start, end)| n >= start && n <= end)
+        });
+        let click_file = rel.to_string();
         body = body.child(
             div()
                 .flex()
                 .gap(px(12.0))
                 .px(px(14.0))
-                .when(marked, |row| row.bg(t.accent_soft))
+                .when(marked || selected, |row| row.bg(t.accent_soft))
                 .child(
                     div()
                         .w(px(44.0))
@@ -1881,7 +1941,29 @@ fn file_view(dir: &str, rel: &str, view: &ProjectView, cx: &mut Context<Shell>) 
                         .justify_end()
                         .font_family(mono())
                         .text_size(px(size::TEXT_XS))
-                        .text_color(t.faint)
+                        .text_color(if selected { t.accent } else { t.faint })
+                        .cursor_pointer()
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                                let Some(n) = line_no else {
+                                    return;
+                                };
+                                let start = if ev.modifiers.shift {
+                                    this.project_ui
+                                        .review
+                                        .as_ref()
+                                        .filter(|(file, _, _)| file == &click_file)
+                                        .map(|(_, start, _)| *start)
+                                        .unwrap_or(n)
+                                } else {
+                                    n
+                                };
+                                this.project_ui.review =
+                                    Some((click_file.clone(), start.min(n), start.max(n)));
+                                cx.notify();
+                            }),
+                        )
                         .child(number.trim().to_string()),
                 )
                 .child(
@@ -1902,7 +1984,7 @@ fn file_view(dir: &str, rel: &str, view: &ProjectView, cx: &mut Context<Shell>) 
     }
     let total = data["total_lines"].as_u64().unwrap_or(0);
     let shown = data["to_line"].as_u64().unwrap_or(0);
-    let mut view = div().child(head).child(
+    let mut view = div().child(head).children(comment).child(
         div()
             .id("file.body")
             .max_h(px(560.0))

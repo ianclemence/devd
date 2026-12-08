@@ -10,6 +10,27 @@ may change capability identifiers where the design was wrong.
 
 ---
 
+## [0.45.23] - 2026-12-08 - Comment on a line range
+
+### Added
+
+- **Select lines in the Files viewer** by clicking a line number; shift-click extends the range. The
+  selected rows are tinted and a bar shows “Lines X–Y selected”.
+- **Comment** puts the file and range (`src/main.rs:12-18`), a fenced quote of the selected lines, and a
+  blank line for the person's note into the assistant message box. Nothing is sent until the person does.
+- **Clear** drops the selection.
+- Quotes are bounded: 40 lines, 400 characters per line and 4,000 characters for the whole message; a cut
+  selection says so. Backticks in a path cannot break the inline code.
+
+### Tests
+
+- Property: 2,000 generated selections normalize to an ordered range inside the file.
+- Property: 1,000 generated excerpts keep only the selected lines and stay inside the caps.
+- Property: 1,000 generated messages name the file and range, neutralize a backtick in the path, and stay
+  within 4,000 characters.
+
+---
+
 ## [0.45.22] - 2026-12-08 - The release build of the drawing panel
 
 ### Fixed
