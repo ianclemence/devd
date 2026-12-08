@@ -10,6 +10,29 @@ may change capability identifiers where the design was wrong.
 
 ---
 
+## [0.45.21] - 2026-12-08 - Write a label, move the picture
+
+### Added
+
+- **The drawing panel gains Text.** Pick Text, click where the label goes, and type: Enter commits,
+  Escape discards, Backspace takes a character back, and a caret is drawn live at the anchor. A label is
+  scaled down until it fits and pulled inside the picture's edge.
+- Labels use the same built-in 3×5 glyphs in the overlay and in the flattened PNG, so the attached
+  picture shows exactly the words that were drawn.
+- **Shortcuts** D, A, T and E choose Draw, Arrow, Text and Erase while the panel has focus.
+- **A sixth ink** (violet) joins the palette.
+- **Zoom and pan** the picture while drawing: the wheel zooms between 50% and 800%, a right drag moves it,
+  and Reset view returns to the fitted picture. Marks stay in the picture's own pixels.
+
+### Tests
+
+- Property: over 2,000 generated labels, positions, sizes and picture sizes, a placed label stays inside
+  the picture; an empty label is nothing.
+- A text mark paints only inside its bounds and can be hit-tested; every printable character has a glyph.
+- Unit: zoom and pan move the view mapping with the picture, and an unchanged view is the identity.
+
+---
+
 ## [0.45.20] - 2026-12-06 - Erase a mark on a picture
 
 ### Added

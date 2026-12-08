@@ -53,6 +53,20 @@ pub fn fit(view_width: f32, view_height: f32, image_width: u32, image_height: u3
     }
 }
 
+/// The fitted picture after a zoom about its centre and a pan in view pixels.
+pub fn zoomed(mut fit: Fit, zoom: f32, pan: Point) -> Fit {
+    if (zoom - 1.0).abs() <= f32::EPSILON && pan.x == 0.0 && pan.y == 0.0 {
+        return fit;
+    }
+    let (width, height) = (fit.width, fit.height);
+    fit.scale *= zoom;
+    fit.width = width * zoom;
+    fit.height = height * zoom;
+    fit.x += width / 2.0 - fit.width / 2.0 + pan.x;
+    fit.y += height / 2.0 - fit.height / 2.0 + pan.y;
+    fit
+}
+
 impl Fit {
     /// A point in the view as a point in the image, or `None` in the letterbox.
     pub fn to_image(&self, x: f32, y: f32) -> Option<Point> {
@@ -90,6 +104,8 @@ impl Fit {
 pub enum Tool {
     Draw,
     Arrow,
+    /// Write a label where the pointer is pressed.
+    Text,
     /// Remove the last mark under the pointer.
     Erase,
 }
@@ -111,6 +127,58 @@ pub enum Mark {
         width: f32,
         color: [u8; 3],
     },
+    /// A word at a point, drawn with the built-in 3×5 glyphs so the overlay
+    /// and the saved PNG show the same pixels.
+    Text {
+        /// Top-left of the first glyph, in image pixels.
+        at: Point,
+        text: String,
+        /// The glyph height in image pixels.
+        size: f32,
+        color: [u8; 3],
+    },
+}
+
+/// A label placed and, when it would run past an edge, pulled back inside.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Label {
+    pub at: Point,
+    /// One pixel of the 3×5 glyph grid, in image pixels.
+    pub unit: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+impl Label {
+    pub fn size(&self) -> f32 {
+        self.unit * 5.0
+    }
+}
+
+/// Place a label so it stays inside the picture. A size too large for the
+/// picture is reduced until the whole label fits; an empty label is no mark.
+pub fn label(at: Point, text: &str, size: f32, image_width: u32, image_height: u32) -> Option<Label> {
+    if text.trim().is_empty() || image_width == 0 || image_height == 0 {
+        return None;
+    }
+    let letters = text.chars().count() as f32;
+    let width = |unit: f32| letters * 4.0 * unit - unit;
+    let height = |unit: f32| unit * 5.0;
+    let (iw, ih) = (image_width as f32, image_height as f32);
+    let unit = (size.max(5.0) / 5.0)
+        .min(iw / (letters * 4.0 - 1.0).max(1.0))
+        .min(ih / 5.0)
+        .max(0.0001);
+    let (w, h) = (width(unit), height(unit));
+    Some(Label {
+        at: Point::new(
+            at.x.clamp(0.0, (iw - w).max(0.0)),
+            at.y.clamp(0.0, (ih - h).max(0.0)),
+        ),
+        unit,
+        width: w,
+        height: h,
+    })
 }
 
 /// An arrow's actual shape after clipping it to the picture.
@@ -216,6 +284,132 @@ pub fn rasterize(pixels: &mut [u8], width: u32, height: u32, marks: &[Mark]) {
                 line(pixels, width, height, shape.tip, shape.left, radius, *color);
                 line(pixels, width, height, shape.tip, shape.right, radius, *color);
             }
+            Mark::Text {
+                at,
+                text,
+                size,
+                color,
+            } => {
+                let Some(placed) = label(*at, text, *size, width, height) else {
+                    continue;
+                };
+                let mut x = placed.at.x;
+                for c in text.chars() {
+                    for (row, bits) in glyph(c).iter().enumerate() {
+                        for col in 0..3 {
+                            if bits & (1 << (2 - col)) != 0 {
+                                fill_rect(
+                                    pixels,
+                                    width,
+                                    height,
+                                    x + col as f32 * placed.unit,
+                                    placed.at.y + row as f32 * placed.unit,
+                                    placed.unit,
+                                    placed.unit,
+                                    *color,
+                                );
+                            }
+                        }
+                    }
+                    x += 4.0 * placed.unit;
+                }
+            }
+        }
+    }
+}
+
+/// One glyph's five rows, three bits each, leftmost bit first. The window
+/// paints the same rows the rasterizer writes, so the overlay and the saved
+/// picture cannot disagree.
+pub fn glyph(c: char) -> [u8; 5] {
+    match c.to_ascii_uppercase() {
+        'A' => [2, 5, 7, 5, 5],
+        'B' => [6, 5, 6, 5, 6],
+        'C' => [3, 4, 4, 4, 3],
+        'D' => [6, 5, 5, 5, 6],
+        'E' => [7, 4, 6, 4, 7],
+        'F' => [7, 4, 6, 4, 4],
+        'G' => [3, 4, 5, 5, 3],
+        'H' => [5, 5, 7, 5, 5],
+        'I' => [7, 2, 2, 2, 7],
+        'J' => [1, 1, 1, 5, 2],
+        'K' => [5, 5, 6, 5, 5],
+        'L' => [4, 4, 4, 4, 7],
+        'M' => [5, 7, 7, 5, 5],
+        'N' => [5, 7, 7, 7, 5],
+        'O' => [2, 5, 5, 5, 2],
+        'P' => [6, 5, 6, 4, 4],
+        'Q' => [2, 5, 5, 7, 3],
+        'R' => [6, 5, 6, 5, 5],
+        'S' => [3, 4, 2, 1, 6],
+        'T' => [7, 2, 2, 2, 2],
+        'U' => [5, 5, 5, 5, 7],
+        'V' => [5, 5, 5, 5, 2],
+        'W' => [5, 5, 7, 7, 5],
+        'X' => [5, 5, 2, 5, 5],
+        'Y' => [5, 5, 2, 2, 2],
+        'Z' => [7, 1, 2, 4, 7],
+        '0' => [7, 5, 5, 5, 7],
+        '1' => [2, 6, 2, 2, 7],
+        '2' => [6, 1, 2, 4, 7],
+        '3' => [6, 1, 2, 1, 6],
+        '4' => [5, 5, 7, 1, 1],
+        '5' => [7, 4, 6, 1, 6],
+        '6' => [3, 4, 6, 5, 2],
+        '7' => [7, 1, 2, 2, 2],
+        '8' => [2, 5, 2, 5, 2],
+        '9' => [2, 5, 3, 1, 6],
+        '.' => [0, 0, 0, 0, 2],
+        ',' => [0, 0, 0, 2, 4],
+        '!' => [2, 2, 2, 0, 2],
+        '?' => [6, 1, 2, 0, 2],
+        ':' => [0, 2, 0, 2, 0],
+        ';' => [0, 2, 0, 2, 4],
+        '\'' => [2, 2, 0, 0, 0],
+        '"' => [5, 5, 0, 0, 0],
+        '-' => [0, 0, 7, 0, 0],
+        '_' => [0, 0, 0, 0, 7],
+        '/' => [1, 1, 2, 4, 4],
+        '(' => [1, 2, 2, 2, 1],
+        ')' => [4, 2, 2, 2, 4],
+        '[' => [3, 2, 2, 2, 3],
+        ']' => [6, 2, 2, 2, 6],
+        '+' => [0, 2, 7, 2, 0],
+        '=' => [0, 7, 0, 7, 0],
+        '@' => [2, 5, 7, 4, 3],
+        '%' => [5, 1, 2, 4, 5],
+        '&' => [2, 5, 2, 5, 3],
+        '*' => [5, 2, 7, 2, 5],
+        '#' => [5, 7, 5, 7, 5],
+        ' ' => [0, 0, 0, 0, 0],
+        _ => [7, 5, 5, 5, 7],
+    }
+}
+
+#[allow(clippy::too_many_arguments)] // a rectangle is pixels, size, place, shape and colour
+fn fill_rect(
+    pixels: &mut [u8],
+    width: u32,
+    height: u32,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    color: [u8; 3],
+) {
+    let left = x.floor().max(0.0) as i64;
+    let right = (x + w).ceil().min(width as f32) as i64;
+    let top = y.floor().max(0.0) as i64;
+    let bottom = (y + h).ceil().min(height as f32) as i64;
+    for py in top..bottom {
+        for px in left..right {
+            let at = ((py as u32 * width + px as u32) * 4) as usize;
+            if at + 3 < pixels.len() {
+                pixels[at] = color[0];
+                pixels[at + 1] = color[1];
+                pixels[at + 2] = color[2];
+                pixels[at + 3] = 255;
+            }
         }
     }
 }
@@ -229,6 +423,15 @@ pub fn hit(mark: &Mark, point: Point) -> bool {
             let pair = [*from, *to];
             return segment_distance(point, pair[0], pair[1])
                 <= (width / 2.0).max(0.5) + 2.0;
+        }
+        Mark::Text {
+            at, text, size, ..
+        } => {
+            let (w, h) = label_size(text, *size);
+            return point.x >= at.x
+                && point.x <= at.x + w
+                && point.y >= at.y
+                && point.y <= at.y + h;
         }
     };
     let reach = (width / 2.0).max(0.5) + 2.0;
@@ -265,9 +468,17 @@ fn segment_distance(point: Point, from: Point, to: Point) -> f32 {
 
 /// The smallest and largest image pixels a stroke can touch, as a rectangle.
 pub fn bounds(mark: &Mark) -> Option<(f32, f32, f32, f32)> {
+    if let Mark::Text {
+        at, text, size, ..
+    } = mark
+    {
+        let (width, height) = label_size(text, *size);
+        return Some((at.x, at.y, at.x + width, at.y + height));
+    }
     let (points, width) = match mark {
         Mark::Stroke { points, width, .. } => (points.clone(), *width),
         Mark::Arrow { from, to, width, .. } => (vec![*from, *to], *width),
+        Mark::Text { .. } => unreachable!(),
     };
     if points.is_empty() {
         return None;
@@ -281,6 +492,14 @@ pub fn bounds(mark: &Mark) -> Option<(f32, f32, f32, f32)> {
         bottom = bottom.max(p.y);
     }
     Some((left - radius, top - radius, right + radius, bottom + radius))
+}
+
+/// A label's size at a size, without placing it. Used by hit tests and bounds,
+/// which do not need the picture to answer.
+fn label_size(text: &str, size: f32) -> (f32, f32) {
+    let letters = text.chars().count() as f32;
+    let unit = (size.max(5.0) / 5.0).max(0.5);
+    (letters * 4.0 * unit - unit, unit * 5.0)
 }
 
 fn line(
@@ -370,6 +589,16 @@ mod tests {
                 assert!(p.y >= 0.0 && p.y < ih as f32, "{p:?} of {ih}");
             }
         }
+    }
+
+    #[test]
+    fn zoom_and_pan_move_the_mapping_with_the_picture() {
+        let base = fit(200.0, 200.0, 100, 100);
+        let close = zoomed(base, 2.0, Point::new(10.0, 0.0));
+        // The image's centre was at 100,100; at 2× with a 10px pan it is at 110,100.
+        assert_eq!(close.to_image(110.0, 100.0), Some(Point::new(50.0, 50.0)));
+        assert!((close.scale - base.scale * 2.0).abs() < 0.001);
+        assert_eq!(zoomed(base, 1.0, Point::new(0.0, 0.0)), base);
     }
 
     #[test]
@@ -491,6 +720,75 @@ mod tests {
                 before - marks.len()
             );
         }
+    }
+
+    #[test]
+    fn a_label_is_placed_inside_the_picture() {
+        const CHARS: &[char] = &['A', 'b', '7', ' ', '-', '!', 'é'];
+        let mut rng = Rng::new(0x7ab3_1e57);
+        let mut placed = 0;
+        for _ in 0..2_000 {
+            let iw = 1 + rng.next() % 1_000;
+            let ih = 1 + rng.next() % 1_000;
+            let at = Point::new(rng.f(iw as f32 * 1.5), rng.f(ih as f32 * 1.5));
+            let text: String = (0..1 + rng.next() % 20)
+                .map(|_| CHARS[(rng.next() % CHARS.len() as u64) as usize])
+                .collect();
+            if let Some(label) = label(at, &text, 5.0 + rng.f(200.0), iw as u32, ih as u32) {
+                placed += 1;
+                assert!(label.at.x >= 0.0 && label.at.y >= 0.0, "{label:?}");
+                assert!(label.at.x + label.width <= iw as f32 + 0.01, "{label:?}");
+                assert!(label.at.y + label.height <= ih as f32 + 0.01, "{label:?}");
+                assert!(label.width > 0.0 && label.height > 0.0);
+            }
+        }
+        assert!(placed > 1_500, "only {placed} labels were placed");
+        assert_eq!(label(Point::new(0.0, 0.0), "   ", 20.0, 100, 100), None);
+        assert_eq!(label(Point::new(0.0, 0.0), "x", 20.0, 0, 100), None);
+    }
+
+    #[test]
+    fn a_text_mark_paints_inside_its_bounds_and_can_be_hit() {
+        let mark = Mark::Text {
+            at: Point::new(5.0, 5.0),
+            text: "Hello 42!".into(),
+            size: 20.0,
+            color: [250, 220, 40],
+        };
+        let mut pixels = vec![0u8; 200 * 80 * 4];
+        rasterize(&mut pixels, 200, 80, std::slice::from_ref(&mark));
+        let (left, top, right, bottom) = bounds(&mark).unwrap();
+        let mut touched = 0;
+        for y in 0..80 {
+            for x in 0..200 {
+                let at = (y * 200 + x) * 4;
+                if pixels[at] == 250 && pixels[at + 1] == 220 {
+                    touched += 1;
+                    assert!(
+                        x as f32 >= left - 1.0
+                            && x as f32 <= right + 1.0
+                            && y as f32 >= top - 1.0
+                            && y as f32 <= bottom + 1.0,
+                        "pixel {x},{y} outside the label bounds"
+                    );
+                }
+            }
+        }
+        assert!(touched > 0, "the label drew nothing");
+        assert!(hit(&mark, Point::new(5.0, 5.0)));
+        assert!(!hit(&mark, Point::new(190.0, 70.0)));
+    }
+
+    #[test]
+    fn every_printable_character_has_a_glyph() {
+        for c in '!'..='~' {
+            assert!(
+                glyph(c).iter().any(|row| *row != 0),
+                "{c:?} would be invisible"
+            );
+        }
+        assert_eq!(glyph('a'), glyph('A'));
+        assert!(glyph('\u{1f600}').iter().any(|row| *row != 0));
     }
 
     #[test]

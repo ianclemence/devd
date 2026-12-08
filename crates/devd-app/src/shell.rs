@@ -447,7 +447,7 @@ impl Shell {
         let intel = screens::intelligence::View::new(window, cx);
         let role_form = screens::roles::Form::new(cx);
         crate::mark(&crate::SHELL_MS);
-        Self {
+        let mut shell = Self {
             intel,
             role_form,
             activity_reads: false,
@@ -471,7 +471,17 @@ impl Shell {
             chat_compose: Default::default(),
             transcript: screens::assistant::Transcript::new(),
             _watch: (watch, chat_watch),
+        };
+        // A debug-only way to look at the drawing panel with a real picture.
+        #[cfg(debug_assertions)]
+        if let Ok(path) = std::env::var("DEVD_DEMO_ANNOTATE") {
+            screens::compose::demo_annotate(
+                &mut shell.compose,
+                std::path::Path::new(&path),
+                cx,
+            );
         }
+        shell
     }
 
     /// One of the two message boxes got an event. Each does what the box on its own screen does;
