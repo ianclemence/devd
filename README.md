@@ -21,6 +21,7 @@ devd is the development server you would otherwise assemble by hand: a web serve
 - **It keeps running.** One small resident process (`devd daemon`, started at sign-in) runs scheduled work, rotates logs, keeps the audit trail and download cache within bounds, answers for `.test` names without a hosts entry, and is what the window and the command line attach to. [How it works](docs/daemon.md).
 - **It can take it back.** Before a file is overwritten or deleted, or a database dropped, devd saves what would be lost and gives you the id that restores it. It updates itself only from releases signed with its own key.
 - **It keeps the record.** What was asked, what ran, what it changed and who approved it.
+- **It shows the work.** The Files view reads code, Markdown, images, CSV/TSV as tables, font specimens, and Word/OpenDocument/PowerPoint/Excel/EPUB/PDF text; draw on a picture before attaching it, quote a line range into a review comment, and send the note with the message.
 
 You say what you want. devd does the rest, and it asks before it does anything consequential.
 

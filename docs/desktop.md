@@ -48,6 +48,33 @@ background** in the command menu (`Ctrl+K`, "stop devd") is the explicit act; it
 sends the shutdown signal, stops the agent host and project processes, and
 closes the window.
 
+## Files and previews
+
+The Files tab of a project is a tree with breadcrumbs and a recent-file trail;
+each file remembers where it was scrolled to. A file is read as text or code,
+or as the thing it is:
+
+| File | What the window draws |
+|---|---|
+| Markdown | The rendered document, 200 blocks at a time with **Show 200 more blocks**, or its source |
+| CSV, TSV | A table with a detected separator, quoted fields, row numbers, and a Preview/Source toggle |
+| Images | The picture itself |
+| Fonts (TTF, OTF, TTC) | A specimen at 14, 22 and 38 px in the font's own family and style |
+| Word, OpenDocument, PowerPoint, Excel, EPUB | Paragraphs, slide and sheet text, chapter text |
+| PDF | The text drawn by its content streams, with the page count |
+| Code and other text | Numbered lines, 400 at a time with **Show more** |
+| Binary | Its kind and size, with the system viewer one action away |
+
+Selecting a line number (shift-click to extend) tints the range and offers
+**Comment**, which puts the path, range and a fenced quote into the assistant's
+message box for the person's note. Attached pictures can be drawn on first:
+pen, arrow, text label, eraser, six inks, undo, zoom and pan; **Attach** saves a
+new PNG and leaves the original untouched.
+
+The window does not play audio or video, does not lay out PDF or Office pages,
+and does not draw WOFF/WOFF2 fonts. It opens those with the system viewer. See
+[`limitations.md`](limitations.md).
+
 ## Where the data lives
 
 The window and the daemon read the same home:

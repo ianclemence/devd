@@ -44,6 +44,31 @@ own operation, it is destructive, and it asks first:
   [`platforms.md`](platforms.md), which records exactly what has and has not been
   run on a real machine.
 
+## What the window does not render yet
+
+These are known limits of the current native window, not silent fallbacks:
+
+- **Audio and video are opened by the system player.** A font gets a real specimen; sound and moving
+  pictures do not play inside the window.
+- **PDF and Office documents are text previews.** The words are read; page layout, images, tables and
+  embedded fonts are not drawn. Open the file in its own program to see the document as designed.
+- **WOFF and WOFF2 fonts are not drawn.** TTF, OTF and TTC are; compressed web fonts are described and
+  opened elsewhere.
+- **Large files are paged or chunked, not virtualised.** Code shows 400 lines at a time; Markdown shows
+  200 blocks at a time. Very large files stay responsive, but the viewer does not virtualise every row.
+- **The Assistant is one transcript.** There is no inline details-card lane beside the thread; thread facts
+  and actions live in its header and menus.
+- **The file explorer has no drag-to-mention.** A file is attached with the picker; the recent trail keeps
+  the last files one click away.
+- **There is no HTML live preview from the Files tab.** HTML files are opened by the system browser; the
+  Browser pane previews loopback addresses.
+- **The window, API and MCP server are loopback only.** There is no phone pairing and no mobile client;
+  `devd ui` can be opened in a browser on the same machine.
+
+These surfaces are tracked as issue
+[#60](https://github.com/ianclemence/devd/issues/60), with the dependency and acceptance criteria for
+each.
+
 ## What does not carry over yet
 
 - A tool that is installed but reports no version is shown as installed, with
