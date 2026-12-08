@@ -10,6 +10,24 @@ may change capability identifiers where the design was wrong.
 
 ---
 
+## [0.45.25] - 2026-12-08 - Specimens, a recent trail, and a chunked preview
+
+### Added
+
+- **Font preview.** A TTF, OTF or TTC is loaded into the text system, its family and style read from the
+  font, and a specimen drawn at 14, 22 and 38 pixels in the font itself. WOFF/WOFF2 say why they are not
+  drawn rather than showing binary.
+- **A recent-file trail** in the Files header: the last five files stay one click away.
+- **Per-file scroll positions**: leaving a file remembers where it was read, and returning restores it.
+- **Large Markdown previews are chunked:** 200 blocks first, then “Show 200 more blocks”, instead of a wall
+  that takes a second to lay out.
+
+### Tests
+
+- Unit: font extensions are recognised in either case, and a `.ttf.txt` is not a font.
+
+---
+
 ## [0.45.24] - 2026-12-08 - The release build of review comments
 
 ### Fixed
