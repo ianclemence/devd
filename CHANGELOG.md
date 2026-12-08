@@ -10,6 +10,16 @@ may change capability identifiers where the design was wrong.
 
 ---
 
+## [0.45.24] - 2026-12-08 - The release build of review comments
+
+### Fixed
+
+- **Release builds compile again.** `ProjectUi::select_lines` was only called by the debug-only preview,
+  so a release build correctly reported it as dead code. The line-number click now uses the same method,
+  making it the one path in both profiles.
+
+---
+
 ## [0.45.23] - 2026-12-08 - Comment on a line range
 
 ### Added

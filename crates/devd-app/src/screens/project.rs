@@ -1959,8 +1959,8 @@ fn file_view(dir: &str, rel: &str, view: &ProjectView, cx: &mut Context<Shell>) 
                                 } else {
                                     n
                                 };
-                                this.project_ui.review =
-                                    Some((click_file.clone(), start.min(n), start.max(n)));
+                                this.project_ui
+                                    .select_lines(&click_file, start, n);
                                 cx.notify();
                             }),
                         )
