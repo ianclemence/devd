@@ -10,6 +10,16 @@ may change capability identifiers where the design was wrong.
 
 ---
 
+## [0.45.22] - 2026-12-08 - The release build of the drawing panel
+
+### Fixed
+
+- **Release builds compile again.** The debug-only annotation preview made the shell binding `mut`, which
+  a release build (where the preview is compiled out) correctly reported as unused. The binding is now
+  immutable and shadowed only in debug builds, so the same code builds in both profiles.
+
+---
+
 ## [0.45.21] - 2026-12-08 - Write a label, move the picture
 
 ### Added
