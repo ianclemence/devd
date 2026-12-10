@@ -28,6 +28,9 @@ zip.workspace = true
 tar.workspace = true
 flate2.workspace = true
 sevenz-rust = "0.6.1"
+# A real screen for a PTY: cursor movement, erase, backspace and colour are
+# applied to a grid, so the window shows the line the shell shows.
+vt100 = "0.15"
 
 [dev-dependencies]
 tempfile = "3"

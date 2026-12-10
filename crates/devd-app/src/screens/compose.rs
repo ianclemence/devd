@@ -301,6 +301,38 @@ pub fn with_files(message: &str, files: &[PathBuf]) -> String {
     )
 }
 
+/// The attachment markers the model reads. They are not part of what the person
+/// wrote, so the transcript hides them and shows the files as chips instead.
+const ATTACH_MARKERS: [&str; 2] = [
+    "\n\nAttached files:\n",
+    "\n\nAttached (read them from disk):\n",
+];
+
+/// A message as a person sees it: their words, without the attachment list.
+pub fn visible_message(text: &str) -> &str {
+    for marker in ATTACH_MARKERS {
+        if let Some(at) = text.find(marker) {
+            return text[..at].trim_end();
+        }
+    }
+    text
+}
+
+/// The paths a message carried, in the order they were attached.
+pub fn attached_paths(text: &str) -> Vec<String> {
+    for marker in ATTACH_MARKERS {
+        if let Some(at) = text.find(marker) {
+            return text[at + marker.len()..]
+                .lines()
+                .filter_map(|line| line.strip_prefix("- "))
+                .map(|path| path.trim().to_string())
+                .filter(|path| !path.is_empty())
+                .collect();
+        }
+    }
+    Vec::new()
+}
+
 /// The menu for the word being typed: where it starts and what it offers.
 pub fn completion(text: &str, cx: &gpui::App) -> Option<(Trigger, Vec<Entry>)> {
     let trig = trigger(text)?;
@@ -2079,6 +2111,11 @@ mod tests {
             said.starts_with("look\n\nAttached files:\n- a.txt\n- src"),
             "{said}"
         );
+        // The person sees their words and the files, never the marker.
+        assert_eq!(visible_message(&said), "look");
+        assert_eq!(attached_paths(&said), vec!["a.txt", "src"]);
+        assert_eq!(visible_message("plain"), "plain");
+        assert!(attached_paths("plain").is_empty());
         // The same marker the agent reads pictures by: a picture attached from
         // the window reached the model as a bare path when the words were its own.
         assert!(said.trim_end().ends_with("- src"), "the list ends the message");

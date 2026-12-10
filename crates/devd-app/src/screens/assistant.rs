@@ -32,7 +32,12 @@ use crate::ui::{self, tint, Button, ButtonKind, eyebrow, icon, live_dot, markdow
 #[derive(Debug, Clone, PartialEq)]
 pub enum Item {
     /// What the person wrote. `pending` until devd has stored it.
-    You { text: String, pending: bool },
+    You {
+        text: String,
+        pending: bool,
+        /// The files and folders carried with the message, drawn as chips.
+        files: Vec<String>,
+    },
     /// What devd wrote, parsed for drawing.
     ///
     /// `role` is who said it when the conversation is a team room: `implementer`, `reviewer`, or
@@ -118,10 +123,14 @@ fn fold_with(
                     data["of"].as_u64().unwrap_or(25)
                 )));
             }
-            "user" => items.push(Item::You {
-                text: data["text"].as_str().unwrap_or_default().to_string(),
-                pending: data["pending"] == json!(true),
-            }),
+            "user" => {
+                let raw = data["text"].as_str().unwrap_or_default();
+                items.push(Item::You {
+                    text: super::compose::visible_message(raw).to_string(),
+                    pending: data["pending"] == json!(true),
+                    files: super::compose::attached_paths(raw),
+                });
+            }
             // A message said in the room: an agent to the room, or to one teammate about a task.
             "agent" => items.push(Item::Said {
                 from: data["from"].as_str().unwrap_or("devd").to_string(),
@@ -2013,25 +2022,60 @@ fn resume_button(id: &'static str, thread: &str) -> Button {
 fn draw(thread: &str, index: usize, item: &Item, resume: bool, cx: &App) -> AnyElement {
     let t = theme(cx);
     match item {
-        Item::You { text, pending } => div()
-            .flex()
-            .justify_end()
-            .min_w_0()
-            .child(
-                div()
-                    .min_w_0()
-                    .max_w(px(560.0))
-                    .px(px(13.0))
-                    .py(px(9.0))
-                    .rounded(px(size::RADIUS_L))
-                    .bg(t.raised)
-                    .border_1()
-                    .border_color(t.line)
-                    .text_size(px(size::TEXT_MD))
-                    .line_height(px(21.0))
-                    .opacity(if *pending { 0.6 } else { 1.0 })
-                    .child(md::linked(&format!("{thread}.{index}.you"), text, cx)),
-            )
+        Item::You {
+            text,
+            pending,
+            files,
+        } => {
+            let mut bubble = div()
+                .min_w_0()
+                .max_w(px(560.0))
+                .px(px(13.0))
+                .py(px(9.0))
+                .flex()
+                .flex_col()
+                .rounded(px(size::RADIUS_L))
+                .bg(t.raised)
+                .border_1()
+                .border_color(t.line)
+                .text_size(px(size::TEXT_MD))
+                .line_height(px(21.0))
+                .opacity(if *pending { 0.6 } else { 1.0 })
+                .child(md::linked(&format!("{thread}.{index}.you"), text, cx));
+            if !files.is_empty() {
+                let mut chips = div().flex().flex_wrap().gap(px(4.0)).pt(px(6.0));
+                for path in files {
+                    let name = path
+                        .trim_end_matches(['/', '\\'])
+                        .rsplit(['/', '\\'])
+                        .next()
+                        .unwrap_or(path);
+                    chips = chips.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(4.0))
+                            .px(px(6.0))
+                            .py(px(2.0))
+                            .rounded(px(size::RADIUS_S))
+                            .bg(t.surface)
+                            .border_1()
+                            .border_color(t.line)
+                            .text_size(px(size::TEXT_XS))
+                            .text_color(t.muted)
+                            .child(icon("file", 11.0, t.faint))
+                            .child(name.to_string()),
+                    );
+                }
+                bubble = bubble.child(chips);
+            }
+            div()
+                .flex()
+                .justify_end()
+                .min_w_0()
+                .child(bubble)
+                .into_any_element()
+        }
             .into_any_element(),
         Item::Devd {
             blocks,

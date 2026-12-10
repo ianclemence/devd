@@ -258,8 +258,28 @@ fn parent(path: &str) -> &str {
 impl Shell {
     /// Put what is on this page in the message box and go to the assistant, so "fix this" has something to refer to.
     pub fn ask_about(&mut self, text: String, cx: &mut Context<Self>) {
-        self.composer
+        // The message belongs to the Assistant's box; the Home box is a different
+        // control with its own draft and attachments.
+        self.chat_composer
             .update(cx, |input, cx| input.set_text(text, cx));
+        self.go(Route::Assistant(None), cx);
+    }
+
+    /// Ask about a project: the question in the assistant's box and the folder
+    /// attached, so the agent is handed the project the person is looking at.
+    pub fn ask_project(&mut self, dir: &str, text: String, cx: &mut Context<Self>) {
+        self.chat_composer
+            .update(cx, |input, cx| input.set_text(text, cx));
+        let already = self
+            .chat_compose
+            .files
+            .iter()
+            .any(|file| crate::screens::term::same_folder(&file.display().to_string(), dir));
+        if !already {
+            self.chat_compose
+                .files
+                .push(std::path::PathBuf::from(dir));
+        }
         self.go(Route::Assistant(None), cx);
     }
 }
@@ -351,7 +371,7 @@ pub fn render(
     let about = {
         let (n, d) = (name.clone(), dir.clone());
         move |this: &mut Shell, cx: &mut Context<Shell>| {
-            this.ask_about(format!("About the project {n} ({d}): "), cx)
+            this.ask_project(&d, format!("About the project {n}: "), cx)
         }
     };
     let actions = div().flex().gap(px(8.0)).child(
