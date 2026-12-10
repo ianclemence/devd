@@ -10,6 +10,27 @@ may change capability identifiers where the design was wrong.
 
 ---
 
+## [0.45.26] - 2026-12-10 - The terminal edits, the project comes along, attachments are chips
+
+### Fixed
+
+- **Backspace edits the terminal line instead of moving the cursor forward.** The screen buffer is now a
+  real VT100 grid (`vt100`): backspace, erase-character, erase-line, carriage return and cursor motion are
+  applied to the cells the shell is editing. Before, escape sequences were stripped and the erased
+  character stayed on the line while the drawn cursor moved past it.
+- **“Ask the assistant” writes to the Assistant's composer**, not Home's separate draft. Asking about a
+  project also attaches the project folder, so the agent is handed the project on screen.
+- **Sent messages no longer show “Attached files:” text.** The transcript strips the marker the model
+  reads and draws the attached files and folders as chips under the message.
+
+### Tests
+
+- Windows terminal session, for both `cmd.exe` and `powershell.exe`, with the DEL and BS bytes: the line
+  becomes `abX`, never `abcX`.
+- Attachment formatting: the visible text is only the person's words, and the paths come back in order.
+
+---
+
 ## [0.45.25] - 2026-12-08 - Specimens, a recent trail, and a chunked preview
 
 ### Added

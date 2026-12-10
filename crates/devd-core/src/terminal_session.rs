@@ -57,8 +57,9 @@ pub struct Session {
     /// The writer for the master, kept separately because `take_writer` can only
     /// be called once.
     writer: Arc<Mutex<Box<dyn Write + Send>>>,
-    /// Everything read so far, escape sequences stripped.
-    buffer: Arc<Mutex<String>>,
+    /// The screen, as a terminal would show it: cursor movement, erase and
+    /// backspace applied to a grid rather than left in the text.
+    screen: Arc<Mutex<vt100::Parser>>,
     /// The same stream with escapes intact, for the browser's terminal.
     raw: Arc<Mutex<String>>,
     /// Columns and rows, as the reader last set them.
@@ -87,25 +88,22 @@ impl Session {
         !self.ended.load(Ordering::Relaxed)
     }
 
-    /// The whole buffer, for the window.
+    /// The window's screen as text, without escapes or control characters.
     pub fn output(&self) -> String {
-        self.buffer.lock().unwrap().clone()
+        let screen = self.screen.lock().unwrap();
+        screen.screen().contents()
     }
 
-    /// The last `lines` lines of the screen.
-    ///
-    /// A trailing blank run is dropped: a shell that has printed three lines and
-    /// not yet moved the cursor leaves a screen of empty rows, and a reader wants
-    /// the three lines.
+    /// The last `lines` lines of the screen, with trailing blank rows dropped.
     pub fn tail(&self, lines: usize) -> String {
-        let buf = self.buffer.lock().unwrap();
-        let all: Vec<&str> = buf.lines().collect();
-        let take = lines.clamp(1, 5000).min(all.len());
-        let mut out = all[all.len() - take..].join("\n");
-        while out.ends_with('\n') {
-            out.pop();
+        let screen = self.screen.lock().unwrap();
+        let contents = screen.screen().contents();
+        let mut all: Vec<&str> = contents.lines().collect();
+        while all.last().is_some_and(|line| line.trim().is_empty()) {
+            all.pop();
         }
-        out
+        let take = lines.clamp(1, 5000).min(all.len());
+        all[all.len() - take..].join("\n")
     }
 
     /// The whole raw stream, escapes intact, for a terminal emulator.
@@ -131,6 +129,8 @@ impl Session {
         let m = self.master.lock().unwrap();
         m.resize(portable_pty::PtySize { cols, rows, pixel_width: 0, pixel_height: 0 })
             .map_err(|e| DevdError::internal(format!("could not resize terminal {}: {e}", self.id)))?;
+        drop(m);
+        self.screen.lock().unwrap().set_size(rows, cols);
         *self.size.lock().unwrap() = (cols, rows);
         Ok(())
     }
@@ -138,7 +138,7 @@ impl Session {
     /// What a caller is told about a session.
     pub fn describe(&self) -> Value {
         let (cols, rows) = *self.size.lock().unwrap();
-        let buf = self.buffer.lock().unwrap();
+        let lines = self.output().lines().count();
         json!({
             "id": self.id,
             "owner": self.owner,
@@ -148,7 +148,7 @@ impl Session {
             "pid": self.pid,
             "cols": cols,
             "rows": rows,
-            "lines": buf.lines().count(),
+            "lines": lines,
             "running": self.running(),
             "exit_code": *self.exit.lock().unwrap(),
         })
@@ -239,7 +239,7 @@ impl Registry {
 
         let ended = Arc::new(AtomicBool::new(false));
         let exit = Arc::new(Mutex::new(None));
-        let buffer = Arc::new(Mutex::new(String::new()));
+        let screen = Arc::new(Mutex::new(vt100::Parser::new(rows, cols, 1_000)));
         let raw = Arc::new(Mutex::new(String::new()));
 
         let session = Arc::new(Session {
@@ -251,10 +251,10 @@ impl Registry {
             pid,
             master: Mutex::new(pair.master),
             writer: writer.clone(),
-            // The same buffer the reader thread fills. A second String here looks
+            // The same screen the reader thread fills. A second parser here looks
             // like the same thing and is not: the session would show an empty
-            // screen while the reader wrote into a buffer nobody read.
-            buffer: buffer.clone(),
+            // screen while the reader wrote into one nobody read.
+            screen: screen.clone(),
             raw: raw.clone(),
             size: Mutex::new((cols, rows)),
             ended: ended.clone(),
@@ -268,7 +268,7 @@ impl Registry {
         // from here. It shares the session's writer rather than taking a second one,
         // and holds it only for the length of one reply.
         let reply_writer = writer.clone();
-        let buf = buffer.clone();
+        let screen = screen.clone();
         let raw_buf = raw.clone();
         std::thread::Builder::new()
             .name(format!("pty-{id}"))
@@ -324,17 +324,11 @@ impl Registry {
                                 let _ = w.write_all(r.as_bytes());
                                 let _ = w.flush();
                             }
-                            if !clean.is_empty() {
-                                let mut b = buf.lock().unwrap();
-                                b.push_str(&clean);
-                                if b.len() > MAX_BUFFER {
-                                    // Drop from the front on a line boundary so the
-                                    // buffer still reads as lines.
-                                    let cut = b.len() - MAX_BUFFER;
-                                    let at = b[cut..].find('\n').map(|i| cut + i + 1).unwrap_or(cut);
-                                    b.drain(..at);
-                                }
-                            }
+                            // The screen applies cursor movement, erase and
+                            // backspace to a grid; the cleaned text from the
+                            // emulator is only for answering queries here.
+                            let _ = clean;
+                            screen.lock().unwrap().process(text.as_bytes());
                         }
                     }
                 }
@@ -645,6 +639,46 @@ mod tests {
         reg.close(&s.id).unwrap();
         assert_eq!(reg.list().len(), 0);
         assert!(reg.get(&s.id).is_err());
+    }
+
+    #[test]
+    fn backspace_edits_the_shell_line_rather_than_moving_the_cursor_forward() {
+        let dir = std::env::temp_dir();
+        for (shell, name, byte) in [
+            (None, "cmd DEL", '\u{7f}'),
+            (None, "cmd BS", '\u{8}'),
+            (Some("powershell.exe"), "ps DEL", '\u{7f}'),
+            (Some("powershell.exe"), "ps BS", '\u{8}'),
+        ] {
+            let reg = Registry::new();
+            let Ok(s) = reg.open("human:test", dir.to_str().unwrap(), shell, 100, 30) else {
+                return;
+            };
+            for _ in 0..120 {
+                if !s.output().trim().is_empty() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            s.write(&format!("abc{byte}X\r")).unwrap();
+            let mut screen = String::new();
+            for _ in 0..40 {
+                screen = s.tail(20);
+                if screen.contains("abX") || screen.contains("abcX") {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            assert!(
+                screen.contains("abX"),
+                "{name}: the backspace did not erase the c: {screen:?}"
+            );
+            assert!(
+                !screen.contains("abcX"),
+                "{name}: the c was still on the line: {screen:?}"
+            );
+            reg.close(&s.id).ok();
+        }
     }
 
     #[test]
