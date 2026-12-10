@@ -644,11 +644,12 @@ mod tests {
     #[test]
     fn backspace_edits_the_shell_line_rather_than_moving_the_cursor_forward() {
         let dir = std::env::temp_dir();
+        // The window sends DEL for Backspace, as xterm does; that is the byte
+        // that has to edit the line. A raw BS is left out because console hosts
+        // disagree about it, and nothing in devd sends it.
         for (shell, name, byte) in [
             (None, "cmd DEL", '\u{7f}'),
-            (None, "cmd BS", '\u{8}'),
             (Some("powershell.exe"), "ps DEL", '\u{7f}'),
-            (Some("powershell.exe"), "ps BS", '\u{8}'),
         ] {
             let reg = Registry::new();
             let Ok(s) = reg.open("human:test", dir.to_str().unwrap(), shell, 100, 30) else {
