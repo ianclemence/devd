@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.45.27] - 2026-12-10 - The agent's instructions are a checked surface
+
+### Changed
+
+- **The root instructions are 1.6 KB, and the 63 KB page is documentation again.** `docs/agents.md`
+  was auto-loaded as instructions on case-insensitive filesystems because of its name. It is now
+  `docs/agent-runtime.md`, and the root `AGENTS.md` holds only what no test can decide.
+- **Ten checks now enforce the text.** `crates/devd-cli/tests/agent_context.rs` bounds the root and
+  the always-on prompt and skill index, keeps the README's page index complete, proves every skill
+  file is embedded, proves every capability named in a prompt, skill or role exists, checks the
+  code names the invariants page cites, bans the reference product's name, and keeps the changelog
+  and workspace version in order.
+
+### Fixed
+
+- **Five dead skill files removed**, including four pointers into the recreate pack and a skill no
+  agent could load. Three skills and two role capability lists named `scratch.write`/`scratch.read`,
+  which do not exist; they now use `scratch.append`/`scratch.get`.
+- **The changelog's duplicate 0.35.0/0.34.1 block is gone**, and its release order is checked.
+
+---
 All notable changes to `devd` are recorded here.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and

@@ -368,3 +368,31 @@ fn the_changelog_and_the_workspace_agree_on_the_version() {
     );
     assert!(seen.len() > 10, "the changelog looks truncated: {} releases", seen.len());
 }
+
+#[test]
+fn the_always_on_text_stays_within_its_budget() {
+    // The prompt and the skill index are read on every turn. The bodies are
+    // read only when a skill is called, so they have a separate, larger budget.
+    let prompt = std::fs::read_to_string(repo().join("crates/devd-agent/prompts/assistant.md"))
+        .expect("the assistant prompt is readable");
+    assert!(
+        prompt.len() <= 32_000,
+        "assistant.md is {} bytes; it is read on every turn. Move detail into a skill or a doc.",
+        prompt.len()
+    );
+    let mut descriptions = 0;
+    for entry in std::fs::read_dir(repo().join("crates/devd-agent/skills")).expect("the skills folder is readable") {
+        let path = entry.expect("a readable entry").path();
+        if path.extension().map_or(true, |ext| ext != "md") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).expect("a skill is readable");
+        if let Some(line) = text.lines().find(|line| line.starts_with("description:")) {
+            descriptions += line.trim_start_matches("description:").trim().len() + 1;
+        }
+    }
+    assert!(
+        descriptions <= 8_000,
+        "the skill index is {descriptions} bytes; it is in every prompt. Cut or merge descriptions."
+    );
+}
