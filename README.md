@@ -50,7 +50,7 @@ A project can declare its dev processes in `devd.yml`. devd shows the exact comm
 
 ## An agent team that works and proves it
 
-Describe what you want built (`devd team start "…" --project .`, or Assistant → Team runs in the window). A planner proposes tasks; you approve the plan; specialists work in parallel in isolated copies of the project. A task counts only when devd can see the files that changed and a check that passed. Configure providers, and which model does which work, under **Models**. See [`docs/agents.md`](docs/agents.md).
+Describe what you want built (`devd team start "…" --project .`, or Assistant → Team runs in the window). A planner proposes tasks; you approve the plan; specialists work in parallel in isolated copies of the project. A task counts only when devd can see the files that changed and a check that passed. Configure providers, and which model does which work, under **Models**. See [`docs/agent-runtime.md`](docs/agent-runtime.md).
 
 A conversation, a team run, a scheduled job and an API call write the same record: steps, capability calls, evidence, approvals and a replayable timeline. The conversation header and the team run open that record in place; there is no separate place to look. See [`docs/runs.md`](docs/runs.md).
 
@@ -176,10 +176,10 @@ part comes up.
 | [`docs/security.md`](docs/security.md) | The threat model and the specific protections. |
 | [`docs/platforms.md`](docs/platforms.md) | Windows, Linux and macOS: what differs and what is verified. |
 | [`docs/limitations.md`](docs/limitations.md) | What carries over from other stacks, what is replaced only with approval, and what devd will not do. |
-| [`docs/app.md`](docs/app.md), [`docs/design.md`](docs/design.md), [`docs/tui.md`](docs/tui.md) | The application window and API, the design system and agent-generated content, and the terminal dashboard. |
+| [`docs/app.md`](docs/app.md), [`docs/design.md`](docs/design.md), [`docs/themes.md`](docs/themes.md), [`docs/generative-ui.md`](docs/generative-ui.md), [`docs/tui.md`](docs/tui.md) | The window and API, the design system, the theme file, the blocks an agent draws, and the terminal dashboard. |
 | [`docs/mcp.md`](docs/mcp.md) | The MCP surface: the five tools, the agent actor and approvals. |
 | [`docs/acp.md`](docs/acp.md) | The Agent Client Protocol surface for editors and engines driving devd as a builder. |
-| [`docs/agents.md`](docs/agents.md) | The assistant, the team, skills, models and the runs they record. |
+| [`docs/agent-runtime.md`](docs/agent-runtime.md) | The assistant, the team, skills, models and the runs they record. |
 | [`docs/runs.md`](docs/runs.md) | Runs, evidence, approvals, context, events and recovery. |
 | [`docs/autonomy.md`](docs/autonomy.md) | The rules a feature must keep if it lets devd act without being asked. |
 | [`docs/operations.md`](docs/operations.md) | The server operations: env, cron, workers, deploys, backups, servers. |
