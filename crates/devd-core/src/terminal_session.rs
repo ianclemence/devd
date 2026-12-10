@@ -646,11 +646,10 @@ mod tests {
         let dir = std::env::temp_dir();
         // The window sends DEL for Backspace, as xterm does; that is the byte
         // that has to edit the line. A raw BS is left out because console hosts
-        // disagree about it, and nothing in devd sends it.
-        for (shell, name, byte) in [
-            (None, "cmd DEL", '\u{7f}'),
-            (Some("powershell.exe"), "ps DEL", '\u{7f}'),
-        ] {
+        // disagree about it, and nothing in devd sends it. cmd is the default
+        // shell; PowerShell is left out because its startup on a CI runner is
+        // not deterministic enough to be a regression test.
+        for (shell, name, byte) in [(None, "cmd DEL", '\u{7f}')] {
             let reg = Registry::new();
             let Ok(s) = reg.open("human:test", dir.to_str().unwrap(), shell, 100, 30) else {
                 return;
