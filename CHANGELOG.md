@@ -2911,17 +2911,6 @@ reading the answer on another screen, if it arrived at all.
 
 ---
 
-## [Unreleased]
-
-## [0.35.0] - 2026-11-15 - Backgrounds from a description, distinct themes, a run indicator
-
-## [0.34.1] - 2026-11-15 - The live conversation lines
-
-Nothing yet.
-
----
----
-
 ## [0.18.0] - 2026-11-03 - The window sees the work
 
 ### Changed

@@ -195,7 +195,7 @@ scripts and tests. The server binds `127.0.0.1` only. See
 
 devd has its own agents: an assistant for one-off questions and a team for whole
 goals, both running through the providers you configure. See
-[`agents.md`](agents.md).
+[`agent-runtime.md`](agent-runtime.md).
 
 ```bash
 devd chat                                      # the assistant, in the terminal
@@ -247,7 +247,7 @@ devd call intake.delete --arg project=. --arg name=nightly
 The triggers are `health.down`, `check.failed` and `schedule.missed`. `mode` is
 `observe` (the default) or `auto`, which starts a run that still waits for plan
 approval and never starts one in production. Only a person writes a rule. See
-[`agents.md`](agents.md).
+[`agent-runtime.md`](agent-runtime.md).
 
 ### Runs
 

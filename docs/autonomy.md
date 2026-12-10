@@ -38,4 +38,4 @@ queues — are also the features that can quietly spend a person's money or trus
 
 When adding a capability that does any of this, put its test next to the existing
 ones in `crates/devd-agent/tests/autonomy.rs` or `crates/devd-ops/src/effects.rs`,
-and add a line to [`agents.md`](agents.md) saying what a person now has to decide.
+and add a line to [`agent-runtime.md`](agent-runtime.md) saying what a person now has to decide.

@@ -18,7 +18,7 @@ Always. It is most useful before reading a large file, running a command that pr
 1. **Find, then read.** `search_files` for the symbol first, then `read_file` with `offset` and `limit` for the part that matters. `list_files` one folder at a time.
 2. **Narrow commands at the source:** a filter flag, a quiet flag, the last lines only, a single test file. Quote the failing line and its cause, not the log.
 3. **Do not buy the same thing twice.** A file you just read or wrote is in front of you. Several changes to one file are one `edit_file` call with `edits`. Independent reads go in the same turn. Do not call `devd_describe` for a shape you already have.
-4. **Keep conclusions, not output.** Write what you learned in one line (`scratch.write` or your next message) and move on.
+4. **Keep conclusions, not output.** Write what you learned in one line (`scratch.append` or your next message) and move on.
 5. **Send bulk exploration to a separate task** and take back its summary.
 
 ## Pitfalls

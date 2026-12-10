@@ -17,7 +17,7 @@ Stopping before the work is done, passing it to another agent, or resuming after
 
 **Pausing**
 1. Leave the working tree in a state that builds.
-2. Write down what is done, in progress, next and blocked, as a note (`scratch.write`) and as todos (`todo.create`).
+2. Write down what is done, in progress, next and blocked, as a note (`scratch.append`) and as todos (`todo.create`).
 3. Record the commands that verify the state.
 
 **Resuming**

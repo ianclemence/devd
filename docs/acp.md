@@ -61,4 +61,4 @@ The `recreate` pack (`packs.install` with `builtin: "recreate"`) adds the
 craft-anything skill and a disabled craft-anything tool server. An ACP client
 such as craft-anything can then use `devd acp` as its builder.
 
-See [`agents.md`](agents.md) for the team and [`runs.md`](runs.md) for evidence.
+See [`agent-runtime.md`](agent-runtime.md) for the team and [`runs.md`](runs.md) for evidence.
